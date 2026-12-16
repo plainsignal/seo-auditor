@@ -52,13 +52,17 @@ body {
 a { color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-#nav {
+.side {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  justify-content: space-between;
   padding: 12px 8px;
   background: var(--side);
 }
+
+#nav { display: flex; flex-direction: column; gap: 2px; }
+.side footer { padding: 0 10px; color: var(--muted); font-size: 12px; }
+.side footer a { display: block; font-size: 14px; font-weight: 600; }
 
 .nav-item {
   display: flex;
@@ -157,7 +161,10 @@ pre { margin: 0 0 10px; padding: 12px; border-radius: 8px; background: var(--sid
 </head>
 
 <body>
-  <nav id="nav" aria-label="Report sections"></nav>
+  <div class="side">
+    <nav id="nav" aria-label="Report sections"></nav>
+    <footer>Developed by <a href="https://plainsignal.com/?utm_source=seo_auditor_chrome_extension&utm_medium=chrome_extension&utm_campaign=tools" target="_blank" title="Privacy-focused, simple website analytics">PlainSignal</a></footer>
+  </div>
   <main id="content">
     <section id="overview" class="panel"><p class="empty">Auditing this page…</p></section>
     <section id="meta" class="panel"></section>
