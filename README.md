@@ -6,18 +6,21 @@ SEO Auditor is a powerful Chrome Extension that performs instant, full on-page S
 
 ## 🔧 Features
 
-- ✅ llms.txt checker for LLM SEO / LEO / AI SEO Improvements
-- ✅ llms-full.txt checker for LLM SEO / LEO / AI SEO Improvements
+- ✅ Eligibility for Google's AI features (AI Overviews, AI Mode), based on [Google's AI optimization guide](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide)
+- ✅ AI usage controls (Google-Extended, GoogleOther, shared AI training signal, snippet rules)
+- ✅ AI agent readiness (form labels, button names, real buttons and links, control size)
+- ✅ Well-known paths (`/robots.txt`, sitemaps, `/.well-known/ucp`, `/.well-known/assetlinks.json`, `/llms.txt`, `/llms-full.txt`)
 - ✅ Meta tag audits (title, description, canonical, robots, Open Graph, Twitter, JSON-LD, viewport, charset, language, favicon)
 - ✅ Headings structure audit (H1–H6 with hierarchy)
 - ✅ Image audits (alt attributes, srcset, missing tags)
 - ✅ Link audits (internal, external, nofollow, empty anchor text, short text)
-- ✅ Indexability checks (robots.txt, sitemap.xml, sitemap inclusion)
+- ✅ Indexability checks (HTTP status, robots.txt rules as Googlebot reads them, robots meta, X-Robots-Tag, sitemap indexes and inclusion)
 - ✅ Accessibility checks (lang attribute, headings, image alt)
-- ✅ Word count, character count, thin content detection
+- ✅ Word count and character count
 - ✅ Technical SEO signals (structured data, charset, viewport, Open Graph completeness)
 - ✅ Color-coded audit scores, helpful suggestions, official documentation links
-- ✅ Clean Lighthouse-style interface with full drilldowns
+- ✅ Overview that lists what to fix first, with a search result preview
+- ✅ Light and dark mode
 - ✅ Fully client-side, no servers, no tracking, no data collection
 - ✅ Chrome Manifest v3 compliant
 
@@ -29,6 +32,7 @@ SEO Auditor is a powerful Chrome Extension that performs instant, full on-page S
 ├── extension
 │ ├── background.js
 │ ├── content.js
+│ ├── google-criteria.js
 │ ├── icons
 │ │ ├── icon128.png
 │ │ ├── icon16.png
@@ -36,6 +40,8 @@ SEO Auditor is a powerful Chrome Extension that performs instant, full on-page S
 │ ├── manifest.json
 │ ├── popup.html
 │ └── popup.js
+├── test
+│ └── google-criteria.test.js
 ├── LICENSE
 ├── README.md
 ```
@@ -53,6 +59,8 @@ SEO Auditor is a powerful Chrome Extension that performs instant, full on-page S
 3. Enable **Developer mode**.
 4. Click **Load unpacked** and select the `/extension` folder.
 5. The extension will be loaded for testing and development.
+
+Run the tests with `node --test` (no dependencies).
 
 ---
 

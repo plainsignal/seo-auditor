@@ -16,7 +16,7 @@ chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
       func: () => scrapePage()
     }, ([result]) => {
       if (!result || !result.result) {
-        console.error("Scrape failed");
+        document.getElementById("overview").innerHTML = `<p class="empty">This page can't be audited. Chrome doesn't let extensions read its own pages or the Web Store.</p>`;
         return;
       }
       analyzePage(result.result);
@@ -24,79 +24,66 @@ chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
   });
 });
 
-// Fetch robots.txt, sitemap.xml, llms.txt, and llms-full.txt after extraction
-function analyzePage(data) {
-  const origin = new URL(data.url).origin;
+const MAX_SITEMAPS = 10;
 
-  Promise.all([
-    fetch(origin + "/robots.txt").then(res => res.ok ? res.text() : "robots.txt not found").catch(() => "robots.txt fetch error"),
-    fetch(origin + "/sitemap.xml").then(res => res.ok ? res.text() : "sitemap.xml not found").catch(() => "sitemap.xml fetch error"),
-    fetch(origin + "/llms.txt").then(res => res.ok ? res.text() : "llms.txt not found").catch(() => "llms.txt fetch error"),
-    fetch(origin + "/llms-full.txt").then(res => res.ok ? res.text() : "llms-full.txt not found").catch(() => "llms-full.txt fetch error")
-  ]).then(([robotsTxt, sitemapXml, llmsTxt, llmsFullTxt]) => {
-    data.robotsTxt = robotsTxt;
-    data.sitemapXml = sitemapXml;
-    data.llmsTxt = llmsTxt; // Store llms.txt content
-    data.llmsFullTxt = llmsFullTxt; // Store llms-full.txt content
-
-    if (sitemapXml && !sitemapXml.startsWith("sitemap.xml not found")) {
-      try {
-        const parser = new DOMParser();
-        const xmlDoc = parser.parseFromString(sitemapXml, "application/xml");
-        const locs = Array.from(xmlDoc.querySelectorAll("url > loc")).map(loc => loc.textContent.trim());
-        data.sitemapUrls = locs;
-        data.inSitemap = locs.includes(data.url);
-      } catch {
-        data.sitemapUrls = [];
-        data.inSitemap = null;
-      }
-    } else {
-      data.sitemapUrls = [];
-      data.inSitemap = null;
-    }
-
-    const robotsCombined = (data.meta.robotsTag + " " + data.meta.xRobotsTag).toLowerCase();
-    data.indexable = !robotsCombined.includes("noindex");
-
-    evaluateSuggestions(data);
-    renderAll(data);
-  });
+// Requests run without cookies, so they see what a signed-out crawler sees.
+async function fetchFile(url) {
+  try {
+    const res = await fetch(url, { credentials: "omit" });
+    let body = res.body;
+    const gzip = /\.gz($|\?)/.test(url) && !res.headers.get("content-encoding");
+    if (gzip && res.ok) body = body.pipeThrough(new DecompressionStream("gzip"));
+    return {
+      status: res.status,
+      text: await new Response(body).text(),
+      contentType: res.headers.get("content-type") || "",
+      xRobotsTag: res.headers.get("x-robots-tag") || "",
+      redirected: res.redirected,
+      finalUrl: res.url
+    };
+  } catch {
+    return { status: 0, text: "", contentType: "", xRobotsTag: "", redirected: false, finalUrl: url };
+  }
 }
 
-//------------------------------------//
-// TOP TABS ICON SETUP
-//------------------------------------//
+// Reads the sitemaps in robots.txt (or /sitemap.xml) and, for an index, its children.
+async function fetchSitemaps(origin, robotsFile) {
+  const listed = robotsFile.status === 200 ? parseRobotsTxt(robotsFile.text).sitemaps : [];
+  const start = listed.length ? listed : [origin + "/sitemap.xml"];
+  const read = async urls => Promise.all(urls.map(async url => ({ url, parsed: parseSitemap(await fetchFile(url)) })));
 
-function tabIcon(name) {
-  const icons = {
-    overview: `<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M3 3h7v7H3zM14 3h7v4h-7zM14 10h7v11h-7zM3 14h7v7H3z"/></svg>`,
-    headings: `<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M4 6v12M20 6v12M4 12h16"/></svg>`,
-    links: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07L9.5 9.5M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07L14.5 14.5"/></svg>`,
-    images: `<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15l6-6 4 4 8-8"/></svg>`,
-    meta: `<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M4 4h16M4 8h16M10 8v12"/></svg>`,
-    indexing: `<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>`,
-    tools: `<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4z"/></svg>`,
-    about: `<svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>`
+  const top = await read(start.slice(0, MAX_SITEMAPS));
+  const children = top.filter(f => f.parsed && f.parsed.type === "index").flatMap(f => f.parsed.locs);
+  const room = MAX_SITEMAPS - top.length;
+  const nested = await read(children.slice(0, room));
+  return {
+    files: [...top, ...nested],
+    complete: start.length <= MAX_SITEMAPS && children.length <= room,
+    inRobots: listed.length > 0
   };
-  return icons[name] || "";
 }
 
-const tabOrder = ["overview", "headings", "links", "images", "meta", "indexing", "tools", "about"];
-document.querySelectorAll(".tab").forEach((tab, i) => {
-  const key = tabOrder[i];
-  tab.innerHTML = `${tabIcon(key)} ${key.charAt(0).toUpperCase() + key.slice(1)}`;
-});
+async function analyzePage(data) {
+  const origin = new URL(data.url).origin;
+  const [page, robots, llms, llmsFull, ucp, assetLinks] = await Promise.all([
+    data.url, origin + "/robots.txt", origin + "/llms.txt", origin + "/llms-full.txt",
+    origin + "/.well-known/ucp", origin + "/.well-known/assetlinks.json"
+  ].map(fetchFile));
 
-document.querySelectorAll('.tab').forEach(tab => {
-  tab.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-    document.querySelectorAll('.tab-content').forEach(tc => tc.classList.remove('active'));
-    tab.classList.add('active');
-    const target = document.getElementById(tab.dataset.tab);
-    target.classList.add('active');
-    if (target.querySelector('.subtab')) target.querySelector('.subtab').click();
-  });
-});
+  // The HTML as served, before JavaScript changes it.
+  const served = new DOMParser().parseFromString(page.status === 200 && looksLikeHtml(page) ? page.text : "", "text/html");
+  page.rawRobotsTags = Array.from(served.querySelectorAll('meta[name="robots" i], meta[name="googlebot" i]'))
+    .map(tag => ({ name: tag.getAttribute("name"), content: tag.getAttribute("content") || "" }));
+
+  data.page = page;
+  data.files = { robots, llms, llmsFull, ucp, assetLinks };
+  data.sitemaps = await fetchSitemaps(origin, robots);
+  data.google = evaluateGoogleCriteria(data);
+  data.indexable = data.google.indexable;
+
+  evaluateSuggestions(data);
+  renderAll(data);
+}
 
 //------------------------------------//
 // FULL EVALUATION ENGINE (ultra-expanded)
@@ -107,46 +94,39 @@ let audit = {};
 function evaluateSuggestions(data) {
   audit = {};
 
-  const titleLen = (data.meta.title || "").length;
-  audit.title = titleLen === 0 ?
-    { ok: false, reason: "Title missing" } :
-    (titleLen < 50 ? { ok: false, reason: "Title too short (50-70 chars ideal)" } :
-      (titleLen > 70 ? { ok: false, reason: "Title too long (50-70 chars ideal)" } : { ok: true }));
+  // Google sets no length limit for either; it cuts long ones to fit the screen.
+  const titleLen = (data.meta.title || "").trim().length;
+  audit.title = titleLen === 0 ? warn("Title missing") :
+    (titleLen > 70 ? info("Long titles may be cut off in search results. Google sets no limit.") : pass());
 
-  const descLen = (data.meta.description || "").length;
-  audit.description = descLen === 0 ?
-    { ok: false, reason: "Meta description missing" } :
-    (descLen < 120 ? { ok: false, reason: "Description too short (120-160 chars ideal)" } :
-      (descLen > 160 ? { ok: false, reason: "Description too long (120-160 chars ideal)" } : { ok: true }));
+  const descLen = (data.meta.description || "").trim().length;
+  audit.description = descLen === 0 ? warn("Meta description missing") :
+    (descLen > 160 ? info("Long descriptions may be cut off in search results. Google sets no limit.") : pass());
 
-  const canonicalURL = data.meta.canonical;
-  audit.canonical = !canonicalURL ?
-    { ok: false, reason: "Canonical missing" } :
-    (canonicalURL !== data.url ? { ok: false, reason: `Canonical points to ${canonicalURL}` } : { ok: true });
+  const meta = data.meta;
+  if (!meta.canonical) audit.canonical = warn("Canonical missing. Google recommends one even on the canonical page itself.");
+  else if (meta.canonicalCount > 1) audit.canonical = warn("Several different canonical URLs are set. Use only one.");
+  else if (!meta.canonicalInHead) audit.canonical = warn("The canonical link must be inside <head>.");
+  else if (meta.canonicalRaw.includes("#")) audit.canonical = warn("Canonical should not contain a # fragment.");
+  else if (stripHash(meta.canonical) !== stripHash(data.url)) audit.canonical = warn("Canonical points to a different URL, so Google is asked to index that one instead.");
+  else if (!/^https?:\/\//i.test(meta.canonicalRaw)) audit.canonical = info("Canonical is a relative URL. Google recommends absolute URLs.");
+  else audit.canonical = pass();
 
-  audit.robots = (data.meta.robotsTag || data.meta.xRobotsTag) ? { ok: true } : { ok: false, reason: "Robots meta missing" };
-  audit.indexable = data.indexable ? { ok: true } : { ok: false, reason: "Page marked as noindex" };
-
-  audit.sitemap = (data.sitemapXml && data.sitemapXml !== "sitemap.xml not found") ? { ok: true } : { ok: false, reason: "No sitemap.xml found" };
-  audit.llmsTxt = (data.llmsTxt && data.llmsTxt !== "llms.txt not found") ? { ok: true } : { ok: false, reason: "No llms.txt found" };
-  audit.llmsFullTxt = (data.llmsFullTxt && data.llmsFullTxt !== "llms-full.txt not found") ? { ok: true } : { ok: false, reason: "No llms-full.txt found" };
-
-  audit.words = (data.wordCount < 300) ? { ok: false, reason: "Low word count" } : { ok: true };
+  const google = data.google;
+  audit.robots = (meta.robotsTags.length || data.page.xRobotsTag) ? pass() : info("None set. Google's default is to index the page and follow its links.");
+  audit.indexable = data.indexable ? pass() : warn("Google cannot index this page. See the AI tab for the reason.");
+  audit.sitemap = google.sitemap.file;
+  audit.words = data.wordCount === 0 ? warn("No text found") : info("Google has no minimum or ideal word count.");
 
   audit.h1 = data.content.headings.H1 === 0 ?
     { ok: false, reason: "No H1 found" } :
-    (data.content.headings.H1 > 1 ? { ok: false, reason: "Multiple H1 tags" } : { ok: true });
+    (data.content.headings.H1 > 1 ? info("Several H1 tags. This is allowed, but make the main title stand out so Google picks the right one.") : { ok: true });
 
   audit.images = (data.content.images.withoutAlt > 0) ?
     { ok: false, reason: `${data.content.images.withoutAlt} images missing alt` } : { ok: true };
   audit.srcset = (data.content.images.withSrcset / data.content.images.total < 0.5)
     ? { ok: false, reason: "Less than 50% images have srcset for responsive loading" }
     : { ok: true };
-
-  const ext = data.content.links.external;
-  const total = data.content.links.total;
-  audit.links = (total > 0 && ext / total > 0.5) ?
-    { ok: false, reason: "Too many external links" } : { ok: true };
 
   audit.internalLinks = (data.content.links.internal < 3) ?
     { ok: false, reason: "Too few internal links" } : { ok: true };
@@ -158,768 +138,346 @@ function evaluateSuggestions(data) {
     { ok: false, reason: `${data.content.links.shortText} links too short` } : { ok: true };
 
   audit.language = (data.accessibility.lang) ? { ok: true } : { ok: false, reason: "HTML lang missing" };
-  audit.favicon = (data.meta.favicon) ? { ok: true } : { ok: false, reason: "Favicon missing" };
+  audit.favicon = (data.meta.favicon) ? (/\.svg($|\?)/i.test(data.meta.favicon) ? info("Google's supported favicon formats do not include SVG. Also offer a PNG or ICO.") : pass()) : { ok: false, reason: "Favicon missing" };
   audit.opengraph = (Object.keys(data.meta.og).length > 0) ? { ok: true } : { ok: false, reason: "No Open Graph" };
-  audit.jsonld = (data.meta.jsonld.length > 0) ? { ok: true } : { ok: false, reason: "No JSON-LD" };
+  audit.jsonld = google.structuredData.result;
   audit.viewport = (data.meta.viewport) ? { ok: true } : { ok: false, reason: "Viewport meta missing" };
   audit.charset = (data.meta.charset) ? { ok: true } : { ok: false, reason: "Charset meta missing" };
-  audit.hreflang = (data.meta.hreflang.length > 0) ? { ok: true } : { ok: false, reason: "Hreflang missing: no language/region targeting for international SEO." };
+  audit.hreflang = google.hreflang;
 }
 
 //------------------------------------//
-// STATUS ICONS (SVG)
+// SHARED UI
 //------------------------------------//
 
-function statusIcon(result, size = 16) {
-  if (!result || typeof result.ok === "undefined") return "";
+const svg = (body, size = 18) =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
-  return result.ok
-    ? `<svg width="${size}" height="${size}" stroke="#16a34a" fill="none" stroke-width="2" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>`
-    : `<svg width="${size}" height="${size}" stroke="#eab308" fill="none" stroke-width="2" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.29 3.86l-7.6 13.14A1 1 0 0 0 3.61 19h16.78a1 1 0 0 0 .87-1.5L13.71 3.86a1 1 0 0 0-1.42 0z"/></svg>`;
+const TABS = [
+  { id: "overview", label: "Overview", icon: `<path d="M3 3h7v7H3zM14 3h7v4h-7zM14 11h7v10h-7zM3 14h7v7H3z"/>` },
+  { id: "meta", label: "Meta", icon: `<path d="M4 5h16M4 12h16M4 19h10"/>` },
+  { id: "headings", label: "Headings", icon: `<path d="M6 5v14M18 5v14M6 12h12"/>` },
+  { id: "links", label: "Links", icon: `<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/>` },
+  { id: "images", label: "Images", icon: `<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/>` },
+  { id: "indexing", label: "Indexing", icon: `<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5"/>` },
+  { id: "ai", label: "AI", icon: `<path d="M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z"/>` },
+  { id: "tools", label: "Tools", icon: `<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4L15 12l-3-3z"/>` },
+  { id: "about", label: "About", icon: `<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>` }
+];
+
+const nav = document.getElementById("nav");
+nav.innerHTML = TABS.map(t =>
+  `<button class="nav-item" data-tab="${t.id}">${svg(t.icon)}<span>${t.label}</span><span class="count" hidden></span></button>`).join("");
+
+function showTab(id) {
+  nav.querySelectorAll(".nav-item").forEach(b => b.setAttribute("aria-current", b.dataset.tab === id));
+  document.querySelectorAll(".panel").forEach(p => { p.hidden = p.id !== id; });
+  document.getElementById("content").scrollTop = 0;
+}
+nav.addEventListener("click", e => {
+  const item = e.target.closest(".nav-item");
+  if (item) showTab(item.dataset.tab);
+});
+showTab("overview");
+
+function setCount(id, count) {
+  const badge = nav.querySelector(`[data-tab="${id}"] .count`);
+  badge.hidden = count === 0;
+  badge.textContent = count;
+  badge.title = `${count} to fix`;
 }
 
-//------------------------------------//
-// ICONS FOR LABELS
-//------------------------------------//
-
-function icon(name) {
-  const icons = {
-    title: `<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M4 4h16M4 8h16M10 8v12"/></svg>`,
-    description: `<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h8M8 12h8M8 16h4"/></svg>`,
-    canonical: `<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M10 13l2 2 4-4"/><path d="M4 6h16"/></svg>`,
-    robots: `<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><rect x="7" y="10" width="10" height="10"/><path d="M12 4v6"/><path d="M8 4h8"/></svg>`,
-    language: `<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M12 20v-8M12 4h0M4 12h16"/></svg>`,
-    hreflang: `<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M12 20v-8M12 4h0M4 12h16"/></svg>`,
-    words: `<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>`,
-    headings: `<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M4 6v12M20 6v12M4 12h16"/></svg>`,
-    images: `<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15l6-6 4 4 8-8"/></svg>`,
-    links: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07L9.5 9.5M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07L14.5 14.5"/></svg>`,
-    url: `<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M4 12h16M12 4v16"/></svg>`,
-    llms: `<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="2" ry="2"></rect><path d="M7 7h.01"></path><path d="M12 7h.01"></path><path d="M17 7h.01"></path><path d="M7 12h.01"></path><path d="M12 12h.01"></path><path d="M17 12h.01"></path><path d="M7 17h.01"></path><path d="M12 17h.01"></path><path d="M17 17h.01"></path></svg>`
-  };
-  return icons[name] || "";
+// Everything read from the audited page must go through this before innerHTML.
+function escapeHtml(text) {
+  return String(text ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-//------------------------------------//
-// UNIVERSAL BLOCK RENDERING
-//------------------------------------//
+// Links from the page: only web addresses become clickable.
+function pageLink(url) {
+  return /^https?:\/\//i.test(url)
+    ? `<a href="${escapeHtml(url)}" target="_blank">${escapeHtml(url)}</a>`
+    : `<span>${escapeHtml(url)}</span>`;
+}
 
-function renderBlock(label, value, auditKey, iconKey, hint = "", help = null) {
-  const safeValue = (value !== undefined && value !== null) ? value : "Missing";
-  const result = audit[auditKey];
-  const iconSvg = statusIcon(result);
+// Images that fail to load become a plain box. "error" does not bubble, so capture it.
+document.getElementById("content").addEventListener("error", e => {
+  if (e.target.tagName !== "IMG") return;
+  const box = document.createElement("span");
+  box.className = e.target.closest(".preview") ? "preview-icon" : "thumb";
+  e.target.replaceWith(box);
+}, true);
 
-  const helpIcon = help
-    ? `<a href="${help.link}" target="_blank" title="${help.description}" class="help-icon">
-      <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="12" cy="12" r="10"></circle>
-        <path d="M9.09 9a3 3 0 0 1 5.81 1c0 2-3 3-3 3"></path>
-        <path d="M12 17h.01"></path>
-      </svg>
-     </a>`
-    : "";
+const statusOf = result => !result.ok ? "fix" : (result.info ? "note" : "pass");
+const STATUS_ICONS = {
+  fix: `<path d="M12 4L2.5 20h19zM12 10v4M12 17h.01"/>`,
+  note: `<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>`,
+  pass: `<path d="M5 13l4 4L19 7"/>`
+};
+const STATUS_NAMES = { fix: "To fix", note: "Note", pass: "Passed" };
 
-  let externalContent = ``
-  if (!result.ok && help?.externalLink && help?.externalLinkTitle) {
-    externalContent = `
-      <div><a href="${help.externalLink}" target="_blank">${help.externalLinkTitle}</a></div>
-    `
-  }
-
+// A one-line check that expands for details.
+function renderRow({ label, value = "", result, link, about }, open = false) {
+  const status = statusOf(result);
+  const text = String(value);
+  const parts = [];
+  if (result.reason) parts.push(`<p class="reason">${escapeHtml(result.reason)}</p>`);
+  if (text.length > 45 || text.includes("\n")) parts.push(`<p class="full">${escapeHtml(text)}</p>`);
+  if (about) parts.push(`<p>${escapeHtml(about)}</p>`);
+  parts.push(`<a href="${link}" target="_blank">Read the documentation</a>`);
   return `
-    <div class="section-block">
-      <div class="section-title">
-        <div class="section-title-left">${icon(iconKey)} ${label} ${helpIcon}</div>
-        ${iconSvg}
+    <details class="row ${status}" ${open ? "open" : ""}>
+      <summary>
+        <span class="status" title="${STATUS_NAMES[status]}">${svg(STATUS_ICONS[status], 16)}</span>
+        <span class="label">${escapeHtml(label)}</span>
+        <span class="value">${escapeHtml(text.split("\n")[0])}</span>
+        <span class="chevron">${svg(`<path d="M9 6l6 6-6 6"/>`, 14)}</span>
+      </summary>
+      <div class="row-body">${parts.join("")}</div>
+    </details>`;
+}
+
+const renderRows = rows => `<div class="rows">${rows.map(r => renderRow(r)).join("")}</div>`;
+const countFixes = rows => rows.filter(r => !r.result.ok).length;
+
+// Switchable sections: [{ name, count, html() }]. `count` is shown after the name.
+function renderSegments(root, title, segments) {
+  root.innerHTML = `<h2>${title}</h2>
+    <div class="segments">${segments.map(s => `<button class="segment">${s.name}${s.count === undefined ? "" : ` <span class="segment-count ${s.fix ? "fix" : ""}">${s.count}</span>`}</button>`).join("")}</div>
+    <div class="segment-body"></div>`;
+  const buttons = root.querySelectorAll(".segment");
+  const show = index => {
+    buttons.forEach((b, i) => b.setAttribute("aria-pressed", i === index));
+    root.querySelector(".segment-body").innerHTML = segments[index].html();
+  };
+  buttons.forEach((b, i) => b.addEventListener("click", () => show(i)));
+  show(0);
+}
+
+const panel = id => document.getElementById(id);
+const empty = text => `<p class="empty">${text}</p>`;
+
+//------------------------------------//
+// PAGE CHECKS
+//------------------------------------//
+
+const GOOGLE = "https://developers.google.com/search/docs/";
+
+function pageChecks(data) {
+  const { meta, content, accessibility, google } = data;
+  const { links, images, headings } = content;
+  const robotsRules = meta.robotsTags.map(t => `${t.name}: ${t.content}`);
+  if (data.page.xRobotsTag) robotsRules.push(`X-Robots-Tag: ${data.page.xRobotsTag}`);
+  const row = (key, label, value, link, about) => ({ label, value, link, about, result: audit[key] });
+
+  return {
+    meta: [
+      row("title", "Title", meta.title || "Missing", GOOGLE + "appearance/title-link", `${meta.title.length} characters. Google usually uses it as the headline in search results.`),
+      row("description", "Description", meta.description || "Missing", GOOGLE + "appearance/snippet", `${meta.description.length} characters. Google may show it under the headline.`),
+      row("canonical", "Canonical", meta.canonical || "Missing", GOOGLE + "crawling-indexing/consolidate-duplicate-urls", "Tells search engines which URL to index when several show the same content."),
+      row("robots", "Robots rules", robotsRules.join("\n") || "Not set", DOCS.robotsMeta, "Controls indexing and how much of the page can be shown."),
+      row("jsonld", "Structured data", google.structuredData.types.join(", ") || "None", DOCS.structuredData, "Can make the page eligible for rich results."),
+      row("hreflang", "Hreflang", meta.hreflang.length ? `${meta.hreflang.length} version(s)\n` + meta.hreflang.map(h => `${h.lang}: ${h.href}`).join("\n") : "None", GOOGLE + "specialty/international/localized-versions", "Points to other language or region versions."),
+      row("opengraph", "Open Graph", Object.keys(meta.og).length ? `${Object.keys(meta.og).length} tag(s)` : "Missing", "https://ogp.me/", "Controls the preview when the page is shared."),
+      row("language", "Language", accessibility.lang || "Missing", "https://www.w3.org/International/questions/qa-html-language-declarations", "Helps screen readers and browsers. Google detects language from the text itself."),
+      row("viewport", "Viewport", meta.viewport || "Missing", "https://developer.mozilla.org/en-US/docs/Web/HTML/Viewport_meta_tag", "Needed for the page to fit mobile screens."),
+      row("charset", "Charset", meta.charset || "Missing", "https://www.w3.org/International/questions/qa-html-encoding-declarations", "Makes sure text is displayed correctly."),
+      row("favicon", "Favicon", meta.favicon || "Missing", GOOGLE + "appearance/favicon-in-search", "Shown next to your site in search results. Google reads it from the home page.")
+    ],
+    headings: [row("h1", "Main heading", `${headings.H1} H1`, GOOGLE + "appearance/title-link", "Google may use the main heading as the search headline.")],
+    words: [row("words", "Text", `${data.wordCount} words`, GOOGLE + "fundamentals/creating-helpful-content", `${data.charCount} characters.`)],
+    links: [
+      row("internalLinks", "Internal links", `${links.internal}`, DOCS.links, "Help people and Google find your other pages."),
+      row("emptyAnchors", "Links without text", `${links.emptyText}`, DOCS.links, "Link text tells people and Google what the linked page is about."),
+      row("shortAnchors", "Very short link text", `${links.shortText}`, DOCS.links, "One or two characters rarely describe the linked page.")
+    ],
+    images: [
+      row("images", "Image alt text", `${images.withAlt} of ${images.total}`, GOOGLE + "appearance/google-images", "Describes the image to screen readers and to Google. Decorative images can have an empty alt."),
+      row("srcset", "Responsive images", `${images.withSrcset} of ${images.total}`, GOOGLE + "appearance/google-images", "srcset lets phones download smaller images.")
+    ]
+  };
+}
+
+//------------------------------------//
+// TABS
+//------------------------------------//
+
+function renderOverview(data, rows) {
+  const { meta } = data;
+  const url = new URL(data.url);
+  const groups = { fix: [], note: [], pass: [] };
+  rows.forEach(r => groups[statusOf(r.result)].push(r));
+  const eligible = data.google.eligible;
+  const crumbs = [url.origin, ...url.pathname.split("/").filter(Boolean)].join(" › ");
+
+  const section = (key, title) => groups[key].length ? `
+    <details class="group" ${key === "fix" ? "open" : ""}>
+      <summary><span class="chevron">${svg(`<path d="M9 6l6 6-6 6"/>`, 14)}</span>${title} <span class="group-count">${groups[key].length}</span></summary>
+      ${renderRows(groups[key])}
+    </details>` : "";
+
+  panel("overview").innerHTML = `
+    <div class="verdict">
+      <h2>${groups.fix.length ? `${groups.fix.length} ${groups.fix.length === 1 ? "thing" : "things"} to fix` : "Nothing to fix"}</h2>
+      <p class="${eligible ? "pass" : "fix"}"><span class="status">${svg(STATUS_ICONS[eligible ? "pass" : "fix"], 16)}</span>${eligible ? "No blockers for Google Search or its AI features" : "Blocked from Google Search or its AI features"}</p>
+    </div>
+    <figure class="preview">
+      <figcaption>Search result preview. Google may choose different text.</figcaption>
+      <div class="preview-site">
+        ${/^https?:/i.test(meta.favicon) ? `<img src="${escapeHtml(meta.favicon)}" alt="" width="20" height="20">` : `<span class="preview-icon"></span>`}
+        <div><div>${escapeHtml(meta.og["og:site_name"] || url.hostname)}</div><div class="preview-url">${escapeHtml(crumbs)}</div></div>
       </div>
-      <div class="section-value">${safeValue} ${hint ? `<span style="color:#888;font-size:0.85rem;">(${hint})</span>` : ""}</div>
-      ${result && !result.ok ? `<div class="suggestion">${result.reason}${externalContent}</div>` : ""}
-    </div>`;
+      <div class="preview-title">${escapeHtml(meta.title || "No title")}</div>
+      <div class="preview-text">${escapeHtml(meta.description || "No description. Google will pick text from the page.")}</div>
+    </figure>
+    ${section("fix", "To fix")}${section("note", "Notes")}${section("pass", "Passed")}`;
 }
 
-
-
-//------------------------------------//
-// OVERVIEW TAB RENDERING
-//------------------------------------//
-
-function renderOverview(data) {
-  const meta = data.meta;
-  const content = data.content;
-  const accessibility = data.accessibility;
-
-  let html = `<div class="overview-container card">`;
-
-  html += renderBlock("Title", meta.title, "title", "title", `${meta.title.length} chars`, {
-    description: "The title tag defines the clickable headline in search results. It directly influences search ranking and click-through rate (CTR).",
-    link: "https://developers.google.com/search/docs/fundamentals/seo-starter-guide#title-link"
-  });
-
-  html += renderBlock("Description", meta.description, "description", "description", `${meta.description.length} chars`, {
-    description: "Meta description summarizes page content and influences CTR, though not directly used for ranking.",
-    link: "https://developers.google.com/search/docs/fundamentals/seo-starter-guide#description"
-  });
-
-  html += renderBlock("URL", data.url, "indexable", "url", data.indexable ? "Indexable" : "Noindex");
-
-  html += renderBlock("Canonical", meta.canonical || "Missing", "canonical", "canonical", "", {
-    description: "Prevents duplicate content issues by indicating the preferred version of a page.",
-    link: "https://developers.google.com/search/docs/advanced/crawling/consolidate-duplicate-urls"
-  });
-
-  html += renderBlock("Robots Meta", meta.robotsTag || meta.xRobotsTag || "Missing", "robots", "robots", "", {
-    description: "Controls whether search engines index or follow the page. Critical for controlling visibility.",
-    link: "https://developers.google.com/search/docs/crawling-indexing/robots-meta-tag"
-  });
-
-  html += renderBlock("Sitemap", (audit.sitemap.ok ? "Found" : "Missing"), "sitemap", "canonical", "", {
-    description: "Helps search engines discover site URLs and crawl more efficiently.",
-    link: "https://developers.google.com/search/docs/crawling-indexing/sitemaps/overview"
-  });
-
-  html += renderBlock("llms.txt", (audit.llmsTxt.ok ? "Found" : "Missing"), "llmsTxt", "llms", "", {
-    description: "Indicates rules for LLMs (Large Language Models) accessing content. This file is similar in concept to `robots.txt` but specifically for controlling how AI models interact with your site's content for training and data collection.",
-    link: "https://llmstxt.org/",
-    externalLink: "https://chromewebstore.google.com/detail/llmstxt-generator/hkfhiobimmpeimihkebmpmppjlkofjie",
-    externalLinkTitle: "Generate with Chrome Extension"
-  });
-
-  html += renderBlock("llms-full.txt", (audit.llmsFullTxt.ok ? "Found" : "Missing"), "llmsFullTxt", "llms", "", {
-    description: "A more comprehensive version of `llms.txt`, providing more detailed instructions or broader scope for LLM interaction with your site. It can include specific paths, content types, or usage policies for AI models.",
-    link: "https://llmstxt.org/",
-    externalLink: "https://chromewebstore.google.com/detail/llmstxt-generator/hkfhiobimmpeimihkebmpmppjlkofjie",
-    externalLinkTitle: "Generate with Chrome Extension"
-  });
-
-  html += `
-    <div class="section-block">
-      <div class="section-title-left">${icon("headings")} Headings</div>
-      <div class="section-value"><strong>H1:</strong> ${content.headings.H1}, <strong>H2:</strong> ${content.headings.H2}, <strong>H3:</strong> ${content.headings.H3}, <strong>H4:</strong> ${content.headings.H4}, <strong>H5:</strong> ${content.headings.H5}, <strong>H6:</strong> ${content.headings.H6}</div>
-      ${audit.h1 && !audit.h1.ok ? `<div class="suggestion">${audit.h1.reason}</div>` : ""}
-    </div>`;
-
-  html += renderBlock("Words", `<strong>Words:</strong> ${data.wordCount}, <strong>Characters:</strong> ${data.charCount}`, "words", "words", "", {
-    description: "Sufficient content length helps cover topics thoroughly; very thin pages may be seen as low-quality.",
-    link: "https://developers.google.com/search/docs/fundamentals/creating-helpful-content"
-  });
-
-  html += renderBlock("Images", `<strong>Total:</strong> ${content.images.withAlt + content.images.withoutAlt}, <strong>Missing alt:</strong> ${content.images.withoutAlt}, <strong>Missing srcset:</strong> ${content.images.listWithoutSrcset.length}`, "images", "images", "", {
-    description: "Alt text improves accessibility and allows image indexing; srcset enables responsive images.",
-    link: "https://developer.mozilla.org/en-US/docs/Web/HTML/Element/img#attr-srcset"
-  });
-
-  html += renderBlock("Links", `<strong>Total:</strong> ${content.links.total}, <strong>Internal:</strong> ${content.links.internal}, <strong>External:</strong> ${content.links.external}, <strong>Unique:</strong> ${content.links.uniq}, <strong>Empty text:</strong> ${content.links.emptyText}, <strong>Short text:</strong> ${content.links.shortText}`, "links", "links", "", {
-    description: "Balanced internal and external linking improves crawlability, authority flow, and navigation.",
-    link: "https://developers.google.com/search/docs/fundamentals/seo-starter-guide#linking"
-  });
-
-  html += renderBlock("Open Graph", (Object.keys(meta.og).length > 0 ? "Present" : "Missing"), "opengraph", "words", "", {
-    description: "Enables better link previews when pages are shared on social media platforms.",
-    link: "https://ogp.me/"
-  });
-
-  html += renderBlock("JSON-LD", (meta.jsonld.length > 0 ? "Present" : "Missing"), "jsonld", "words", "", {
-    description: "Allows structured data markup to improve search appearance with rich snippets and special features.",
-    link: "https://schema.org/docs/gs.html"
-  });
-
-  html += renderBlock("Viewport", meta.viewport || "Missing", "viewport", "words", "", {
-    description: "Enables responsive design by controlling how a page scales on mobile devices.",
-    link: "https://developer.mozilla.org/en-US/docs/Web/HTML/Viewport_meta_tag"
-  });
-
-  html += renderBlock("Favicon", meta.favicon || "Missing", "favicon", "canonical", "", {
-    description: "Improves brand recognition and user experience in browser tabs, search results, and mobile devices.",
-    link: "https://developers.google.com/search/docs/appearance/favicon-in-search"
-  });
-
-  html += renderBlock("Charset", meta.charset || "Missing", "charset", "words", "", {
-    description: "Declares character encoding to ensure correct rendering of text content.",
-    link: "https://www.w3.org/International/articles/definitions-characters/#charset"
-  });
-
-  html += renderBlock("Language", accessibility.lang || "Missing", "language", "language", "", {
-    description: "Indicates the primary language of the content, helping search engines serve users in their language.",
-    link: "https://www.w3.org/International/questions/qa-html-language-declarations"
-  });
-
-  html += renderBlock("Hreflang", (audit.hreflang.ok ? "Found" : "Missing"), "hreflang", "hreflang", "hreflang", {
-    description: "The hreflang attribute tells search engines which language or regional version of a page to show to users. It prevents duplicate content issues across localized pages and improves international search targeting.",
-    link: "https://developers.google.com/search/docs/specialty/international/localized-versions"
-  });
-
-  html += `</div>`;
-  document.getElementById('overview').innerHTML = html;
+function tagList(tags) {
+  const entries = Object.entries(tags);
+  return entries.length
+    ? `<dl class="tags">${entries.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join("")}</dl>`
+    : empty("None on this page.");
 }
 
-
-//------------------------------------//
-// META TAB RENDERING
-//------------------------------------//
-
-function renderMeta(meta) {
-  let html = `<div class="card">`;
-
-  html += renderBlock("Title", meta.title, "title", "title", "", {
-    description: "The title tag defines the clickable headline in search results. It directly influences search ranking and click-through rate (CTR).",
-    link: "https://developers.google.com/search/docs/fundamentals/seo-starter-guide#title-link"
-  });
-
-  html += renderBlock("Description", meta.description, "description", "description", "", {
-    description: "Meta description summarizes page content and influences CTR, though not directly used for ranking.",
-    link: "https://developers.google.com/search/docs/fundamentals/seo-starter-guide#description"
-  });
-
-  html += renderBlock("Canonical", meta.canonical, "canonical", "canonical", "", {
-    description: "Prevents duplicate content issues by indicating the preferred version of a page.",
-    link: "https://developers.google.com/search/docs/advanced/crawling/consolidate-duplicate-urls"
-  });
-
-  html += renderBlock("Robots Meta", meta.robotsTag || meta.xRobotsTag, "robots", "robots", "", {
-    description: "Controls whether search engines index or follow the page. Critical for controlling visibility.",
-    link: "https://developers.google.com/search/docs/crawling-indexing/robots-meta-tag"
-  });
-
-  // Hreflang details
-  if (Object.keys(meta.og).length === 0) {
-    html += renderBlock("Hreflang", meta.hreflang, "hreflang", "hreflang", "hreflang", {
-      description: "The hreflang attribute tells search engines which language or regional version of a page to show to users. It prevents duplicate content issues across localized pages and improves international search targeting.",
-      link: "https://developers.google.com/search/docs/specialty/international/localized-versions"
-    });
-  } else {
-    html += `<div class="section-block">
-    <div class="section-title-left">${icon("hreflang")} Hreflang
-      <a href="https://developers.google.com/search/docs/specialty/international/localized-versions" target="_blank" class="help-icon" title="The hreflang attribute tells search engines which language or regional version of a page to show to users. It prevents duplicate content issues across localized pages and improves international search targeting.">
-        <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2">
-          <circle cx="12" cy="12" r="10"/>
-          <path d="M9.09 9a3 3 0 0 1 5.81 1c0 2-3 3-3 3"></path>
-          <path d="M12 17h.01"></path>
-        </svg>
-      </a>
-    </div>`;
-    html += `<ul>` + meta.hreflang.map(value =>
-      `<li><strong>${value.lang}</strong>: ${value.href}</li>`).join('') + `</ul>`;
-    html += `</div>`;
-  }
-
-  // Open Graph details
-  html += `<div class="section-block">
-    <div class="section-title-left">${icon("words")} Open Graph
-      <a href="https://ogp.me/" target="_blank" class="help-icon" title="Enables better link previews when pages are shared on social media platforms.">
-        <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2">
-          <circle cx="12" cy="12" r="10"/>
-          <path d="M9.09 9a3 3 0 0 1 5.81 1c0 2-3 3-3 3"></path>
-          <path d="M12 17h.01"></path>
-        </svg>
-      </a>
-    </div>`;
-  if (Object.keys(meta.og).length === 0) {
-    html += `<div class="warn">No Open Graph tags found</div>`;
-  } else {
-    html += `<ul>` + Object.entries(meta.og).map(([key, value]) =>
-      `<li><strong>${key}</strong>: ${value}</li>`).join('') + `</ul>`;
-  }
-  html += `</div>`;
-
-  // Twitter Card details
-  html += `<div class="section-block">
-    <div class="section-title-left">${icon("words")} Twitter Card</div>`;
-  if (Object.keys(meta.twitter).length === 0) {
-    html += `<div class="warn">No Twitter tags found</div>`;
-  } else {
-    html += `<ul>` + Object.entries(meta.twitter).map(([key, value]) =>
-      `<li><strong>${key}</strong>: ${value}</li>`).join('') + `</ul>`;
-  }
-  html += `</div>`;
-
-  // JSON-LD details
-  html += `<div class="section-block">
-    <div class="section-title-left">${icon("words")} JSON-LD
-      <a href="https://schema.org/docs/gs.html" target="_blank" class="help-icon" title="Allows structured data markup to improve search appearance with rich snippets and special features.">
-        <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2">
-          <circle cx="12" cy="12" r="10"/>
-          <path d="M9.09 9a3 3 0 0 1 5.81 1c0 2-3 3-3 3"></path>
-          <path d="M12 17h.01"></path>
-        </svg>
-      </a>
-    </div>`;
-  if (meta.jsonld.length === 0) {
-    html += `<div class="warn">No JSON-LD found</div>`;
-  } else {
-    const encodedUrl = encodeURIComponent(currentUrl);
-    meta.jsonld.forEach(json => {
-      html += `<pre style="background:#f1f1f1;padding:0.5rem;border-radius:5px;">${JSON.stringify(json, null, 2)}</pre>`;
-    });
-    html += `
-      <div>
-        <ul>
-          <li><a href="https://validator.schema.org/#url=${encodedUrl}" target="_blank">Validate with Schema.org</a></li>
-          <li><a href="https://search.google.com/test/rich-results?url=${encodedUrl}" target="_blank">Test with Google Rich Results</a></li>
-        </ul>
-      </div>`;
-  }
-  html += `</div>`;
-
-  html += renderBlock("Viewport", meta.viewport || "Missing", "viewport", "words", "", {
-    description: "Enables responsive design by controlling how a page scales on mobile devices.",
-    link: "https://developer.mozilla.org/en-US/docs/Web/HTML/Viewport_meta_tag"
-  });
-
-  html += renderBlock("Charset", meta.charset || "Missing", "charset", "words", "", {
-    description: "Declares character encoding to ensure correct rendering of text content.",
-    link: "https://www.w3.org/International/articles/definitions-characters/#charset"
-  });
-
-  html += `</div>`;
-  document.getElementById('meta').innerHTML = html;
+function renderMeta(data, rows) {
+  const { meta } = data;
+  const url = encodeURIComponent(currentUrl);
+  renderSegments(panel("meta"), "Meta", [
+    { name: "Checks", count: countFixes(rows) || undefined, fix: true, html: () => renderRows(rows) },
+    { name: "Open Graph", count: Object.keys(meta.og).length, html: () => tagList(meta.og) },
+    { name: "Twitter", count: Object.keys(meta.twitter).length, html: () => tagList(meta.twitter) },
+    { name: "JSON-LD", count: meta.jsonld.length, html: () => meta.jsonld.length
+      ? `<p class="actions"><a href="https://search.google.com/test/rich-results?url=${url}" target="_blank">Test rich results</a> <a href="https://validator.schema.org/#url=${url}" target="_blank">Validate schema</a></p>` +
+        meta.jsonld.map(j => `<pre>${escapeHtml(JSON.stringify(j, null, 2))}</pre>`).join("")
+      : empty("No JSON-LD on this page.") }
+  ]);
 }
-
-
-//------------------------------------//
-// INDEXING TAB RENDERING
-//------------------------------------//
-
-function renderIndexing(robotsTxt, sitemapXml, inSitemap, llmsTxt, llmsFullTxt) {
-  let html = `<div class="card">`;
-
-  html += renderBlock("robots.txt", robotsTxt, "robots", "robots", "", {
-    description: "Controls which parts of a site search engines can crawl, improving crawl efficiency.",
-    link: "https://developers.google.com/search/docs/crawling-indexing/robots/intro"
-  });
-
-  html += renderBlock("sitemap.xml", (sitemapXml.length > 2000 ? sitemapXml.slice(0, 2000) + "..." : sitemapXml), "sitemap", "canonical", "", {
-    description: "Helps search engines discover site URLs and crawl more efficiently.",
-    link: "https://developers.google.com/search/docs/crawling-indexing/sitemaps/overview"
-  });
-
-  html += renderBlock("URL in Sitemap", (inSitemap === true ? "✔ Found" : (inSitemap === false ? "✖ Not Found" : "Parse failed")), "sitemap", "canonical", "", {
-    description: "Verifies if the current page exists in your sitemap, ensuring it's discoverable.",
-    link: "https://developers.google.com/search/docs/crawling-indexing/sitemaps/overview"
-  });
-
-  html += renderBlock("Indexability", (audit.indexable.ok ? "Indexable" : "Noindex"), "indexable", "robots", "", {
-    description: "Controls whether search engines are allowed to index this page based on robots meta and HTTP headers.",
-    link: "https://developers.google.com/search/docs/crawling-indexing/robots-meta-tag"
-  });
-
-  // Add llms.txt and llms-full.txt to indexing tab - FIX: Displaying proper string value and adding help
-  html += renderBlock("llms.txt", (audit.llmsTxt.ok ? "Found" : "Missing"), "llmsTxt", "llms", "", {
-    description: "Indicates rules for LLMs (Large Language Models) accessing content. This file is similar in concept to `robots.txt` but specifically for controlling how AI models interact with your site's content for training and data collection.",
-    link: "https://llmstxt.org/",
-    externalLink: "https://chromewebstore.google.com/detail/llmstxt-generator/hkfhiobimmpeimihkebmpmppjlkofjie",
-    externalLinkTitle: "Generate with Chrome Extension"
-  });
-
-  html += renderBlock("llms-full.txt", (audit.llmsFullTxt.ok ? "Found" : "Missing"), "llmsFullTxt", "llms", "", {
-    description: "A more comprehensive version of `llms.txt`, providing more detailed instructions or broader scope for LLM interaction with your site. It can include specific paths, content types, or usage policies for AI models.",
-    link: "https://llmstxt.org",
-    externalLink: "https://chromewebstore.google.com/detail/llmstxt-generator/hkfhiobimmpeimihkebmpmppjlkofjie",
-    externalLinkTitle: "Generate with Chrome Extension"
-  });
-
-  html += `</div>`;
-  document.getElementById('indexing').innerHTML = html;
-}
-
-//------------------------------------//
-// TOOLS TAB RENDERING
-//------------------------------------//
-
-function renderTools() {
-  const encodedUrl = encodeURIComponent(currentUrl);
-  let html = `<div class="card">`;
-
-  html += `<div class="tool-category"><h3>Validation</h3></div>`;
-  html += `<ul class="tools-list">`;
-  html += `<li><a href="https://validator.w3.org/nu/?doc=${encodedUrl}" target="_blank" title="Validate HTML and CSS syntax according to W3C standards.">${icon("tools")} W3.org Validator</a></li>`;
-  html += `<li><a href="https://search.google.com/test/rich-results?url=${encodedUrl}" target="_blank" title="Test your page's structured data to see if it's eligible for rich results on Google Search.">${icon("tools")} Google Rich Results Test</a></li>`;
-  html += `<li><a href="https://validator.schema.org/#url=${encodedUrl}" target="_blank" title="Validate structured data markup (Schema.org) on your page.">${icon("tools")} Schema.org Validator</a></li>`;
-  html += `</ul>`;
-
-  html += `<div class="tool-category"><h3>Performance</h3></div>`;
-  html += `<ul class="tools-list">`;
-  html += `<li><a href="https://pagespeed.web.dev/report?url=${encodedUrl}" target="_blank" title="Get insights into your page's performance and accessibility for both mobile and desktop.">${icon("tools")} Google PageSpeed Insights</a></li>`;
-  html += `</ul>`;
-
-  html += `<div class="tool-category"><h3>Social</h3></div>`;
-  html += `<ul class="tools-list">`;
-  html += `<li><a href="https://og.prevue.me/?urlInput=${encodedUrl}" target="_blank" title="Preview how your page will look when shared on social media platforms (Open Graph).">${icon("tools")} Open Graph Preview</a></li>`;
-  html += `</ul>`;
-
-  html += `<div class="tool-category"><h3>LLM</h3></div>`;
-  html += `<ul class="tools-list">`;
-  html += `<li><a href="https://chromewebstore.google.com/detail/llmstxt-generator/hkfhiobimmpeimihkebmpmppjlkofjie" target="_blank" title="Generate an llms.txt file to control how AI models interact with your site's content.">${icon("tools")} LLMs.txt Generator Extension</a></li>`;
-  html += `</ul>`;
-
-  html += `</div>`;
-  document.getElementById('tools').innerHTML = html;
-}
-
-//------------------------------------//
-// ABOUT TAB RENDERING
-//------------------------------------//
-
-function renderAbout() {
-  let html = `<div class="card about">
-    <h1>SEO Auditor</h1>
-    <p>SEO Auditor is a Chrome Extension that runs a technical SEO audit on the currently open webpage in the active tab of the browser when you click the extension icon. It analyzes the document and generates a technical SEO report in seconds. It provides actionable feedback with references to enhance visibility on search engines and LLMs.</p>
-    <h2>Features</h2>
-    <ul>
-      <li><strong>Overview:</strong> A dashboard view of the most critical SEO factors.</li>
-      <li><strong>Headings:</strong> A hierarchical view of the page's headings.</li>
-      <li><strong>Links:</strong> A detailed analysis of internal, external, and nofollow links.</li>
-      <li><strong>Images:</strong> An analysis of images, including alt text and srcset usage.</li>
-      <li><strong>Meta:</strong> A detailed view of meta tags, including Open Graph and Twitter Cards.</li>
-      <li><strong>Indexing:</strong> An analysis of indexability, including robots.txt and sitemap.xml.</li>
-      <li><strong>Tools:</strong> A list of external tools for further analysis.</li>
-      <li><strong>Copy to Clipboard:</strong> Easily copy the audit results for any tab.</li>
-    </ul>
-    <p>Developed by <a href="https://plainsignal.com" target="_blank" title="Privacy-focused, simple website analytics">PlainSignal</a></p>
-  </div>`;
-  document.getElementById('about').innerHTML = html;
-}
-
-//------------------------------------//
-// HEADINGS TAB Rendering
-//------------------------------------//
-
-// function renderHeadings(data) {
-//   if (!data || !data.content || !data.content.headings) {
-//     // Ensure the initial warning message also has the correct font size
-//     document.getElementById('headings').innerHTML = `<div class="warn" style="font-size: 1rem;">No headings data available.</div>`;
-//     return;
-//   }
-
-//   const headings = data.content.headings;
-//   const headingContents = data.content.headingContents;
-
-//   let html = `<div class="card">`;
-//   html += `<div class="subtabs">`;
-//   ['H1', 'H2', 'H3', 'H4', 'H5', 'H6'].forEach(h => {
-//     html += `<div class="subtab" data-head="${h}">${h} (${headings[h]})</div>`;
-//   });
-//   html += `</div><div id="headings-detail"></div></div>`;
-//   document.getElementById('headings').innerHTML = html;
-
-//   document.querySelectorAll('.subtab').forEach(tab => {
-//     tab.addEventListener('click', () => {
-//       document.querySelectorAll('.subtab').forEach(t => t.classList.remove('active'));
-//       tab.classList.add('active');
-//       const h = tab.dataset.head;
-//       const list = headingContents[h].map(t => `<li class="list">${t}</li>`).join('');
-
-//       // Apply style to the warning message if no tags are found for the category
-//       const content = list ? `<ul>${list}</ul>` : `<div class="warn" style="font-size: 1rem;">No ${h} tags found</div>`;
-//       document.getElementById('headings-detail').innerHTML = content;
-//     });
-//   });
-
-//   document.querySelector('.subtab[data-head="H1"]').click();
-// }
-
-//------------------------------------//
-// HEADINGS TAB Rendering
-//------------------------------------//
 
 function renderHeadings(data) {
-  if (!data || !data.content || !data.content.headings) {
-    document.getElementById('headings').innerHTML = `<div class="warn" style="font-size: 1rem;">No headings data available.</div>`;
-    return;
-  }
-
-  const headings = data.content.headings;
-  const headingContents = data.content.headingContents;
-  const headingElements = data.content.headingElements;
-
-  let html = `<div class="card">`;
-  html += `<div class="subtabs">`;
-  html += `<div class="subtab" data-head="hierarchy">Hierarchy</div>`;
-  ['H1', 'H2', 'H3', 'H4', 'H5', 'H6'].forEach(h => {
-    html += `<div class="subtab" data-head="${h}">${h} (${headings[h]})</div>`;
-  });
-  html += `</div><div id="headings-detail"></div></div>`;
-  document.getElementById('headings').innerHTML = html;
-
-  document.querySelectorAll('.subtab').forEach(tab => {
-    tab.addEventListener('click', () => {
-      document.querySelectorAll('.subtab').forEach(t => t.classList.remove('active'));
-      tab.classList.add('active');
-      const type = tab.dataset.head;
-
-      let content = '';
-      if (type === 'hierarchy') {
-        content = buildHeadingHierarchy(headingElements);
-        if (!content) {
-          content = `<div class="warn" style="font-size: 1rem;">No hierarchical heading data to display.</div>`;
-        }
-      } else {
-        const list = headingContents[type].map(t => `<div class="heading-list-item">${t}</div>`).join('');
-        content = list ? `<div class="heading-list">${list}</div>` : `<div class="warn" style="font-size: 1rem;">No ${type} tags found</div>`;
-      }
-      document.getElementById('headings-detail').innerHTML = content;
-    });
-  });
-
-  document.querySelector('.subtab[data-head="hierarchy"]').click();
+  const { headings, headingElements } = data.content;
+  const list = items => items.length
+    ? `<div class="outline">${items.map(h => `<div style="padding-left:${(Number(h.tag[1]) - 1) * 18}px"><span class="tag">${h.tag}</span>${escapeHtml(h.text) || `<span class="missing">Empty</span>`}</div>`).join("")}</div>`
+    : empty("No headings here.");
+  renderSegments(panel("headings"), "Headings", [
+    { name: "Outline", count: headingElements.length, html: () => list(headingElements) },
+    ...Object.keys(headings).filter(tag => headings[tag]).map(tag =>
+      ({ name: tag, count: headings[tag], html: () => list(headingElements.filter(h => h.tag === tag)) }))
+  ]);
 }
-
-function buildHeadingHierarchy(headingElements) {
-  if (!headingElements || headingElements.length === 0) {
-    return null;
-  }
-
-  let html = `<div class="heading-hierarchy-container">`;
-
-  function renderNestedHeadings(index, currentLevel) {
-    let subHtml = '';
-    while (index < headingElements.length) {
-      const item = headingElements[index];
-      const level = parseInt(item.tag.substring(1));
-
-      if (level === currentLevel) {
-        subHtml += `<div class="heading-item" style="margin-left: ${(level - 1) * 20}px;">
-                      <span class="heading-tag">${item.tag}</span>
-                      <span class="heading-text">${item.text}</span>
-                    </div>`;
-        index++;
-      } else if (level > currentLevel) {
-        const [nestedHtml, newIndex] = renderNestedHeadings(index, level);
-        subHtml += nestedHtml;
-        index = newIndex;
-      } else {
-        break;
-      }
-    }
-    return [subHtml, index];
-  }
-
-  const [hierarchyHtml] = renderNestedHeadings(0, 1);
-  html += hierarchyHtml;
-  html += `</div>`;
-
-  return html;
-}
-
-//------------------------------------//
-// LINKS TAB Rendering
-//------------------------------------//
 
 function renderLinks(data) {
-  if (!data || !data.content || !data.content.links) {
-    document.getElementById('links').innerHTML = `<div class="warn" style="font-size: 1rem;">No link data available.</div>`;
-    return;
-  }
-
-  const links = data.content.links;
-  const fullList = links.fullList;
-  const currentHost = new URL(data.url).hostname;
-
-  let html = `<div class="card">`;
-  html += `<div class="subtabs">`;
-
-  html += subtabWithAudit("total", `All (${links.total})`);
-  html += subtabWithAudit("internal", `Internal (${links.internal})`, audit.internalLinks, {
-    description: "Internal links improve crawlability and distribute authority across the site.",
-    link: "https://developers.google.com/search/docs/fundamentals/seo-starter-guide#linking"
-  });
-  html += subtabWithAudit("external", `External (${links.external})`, audit.links, {
-    description: "Excessive external linking may dilute page authority; aim for balance.",
-    link: "https://developers.google.com/search/docs/fundamentals/seo-starter-guide#linking"
-  });
-  html += subtabWithAudit("nofollow", `Nofollow (${links.nofollow})`);
-  html += subtabWithAudit("empty", `Empty Text (${links.emptyText})`, audit.emptyAnchors, {
-    description: "Empty link text provides no context to users or search engines, reducing accessibility and SEO value.",
-    link: "https://developers.google.com/search/docs/fundamentals/seo-starter-guide#linking"
-  });
-  html += subtabWithAudit("short", `Short Text (${links.shortText})`, audit.shortAnchors, {
-    description: "Short link text may not describe target content well enough for users or crawlers.",
-    link: "https://developers.google.com/search/docs/fundamentals/seo-starter-guide#linking"
-  });
-
-  html += `</div><div id="links-detail" class="links-detail-container"></div></div>`;
-  document.getElementById('links').innerHTML = html;
-
-  document.querySelectorAll('.subtab').forEach(tab => {
-    tab.addEventListener('click', () => {
-      document.querySelectorAll('.subtab').forEach(t => t.classList.remove('active'));
-      tab.classList.add('active');
-      const type = tab.dataset.link;
-      let filtered = [];
-
-      if (type === 'total') filtered = fullList;
-      if (type === 'internal') filtered = fullList.filter(l => {
-        try {
-          return new URL(l.href).hostname === currentHost;
-        } catch (e) {
-          return false;
-        }
-      });
-      if (type === 'external') filtered = fullList.filter(l => {
-        try {
-          return new URL(l.href).hostname !== currentHost;
-        } catch (e) {
-          return false;
-        }
-      });
-      if (type === 'nofollow') filtered = fullList.filter(l => l.rel.toLowerCase().includes('nofollow'));
-      if (type === 'empty') filtered = fullList.filter(l => (l.text || '').trim() === '');
-      if (type === 'short') filtered = fullList.filter(l => l.text.length > 0 && l.text.length < 3);
-
-      let linksContentHtml = '';
-      if (filtered.length > 0) {
-        linksContentHtml = `<div class="links-container">`;
-        linksContentHtml += filtered.map(l => `
-          <div class="link-item">
-            <div class="link-url"><a href="${l.href}" target="_blank">${l.href}</a></div>
-            <div class="link-text">Anchor Text: ${l.text || '<span class="link-warn">(No anchor text)</span>'}</div>
-            <div class="link-meta">
-              <span>Rel: ${l.rel || '(none)'}</span>
-              <span>Target: ${l.target || '(none)'}</span>
-            </div>
-          </div>`).join('');
-        linksContentHtml += `</div>`;
-      } else {
-        linksContentHtml = `<div class="warn">No links found for this category.</div>`;
-      }
-
-      document.getElementById('links-detail').innerHTML = linksContentHtml;
-    });
-  });
-
-  document.querySelector('.subtab[data-link="total"]').click();
+  const { links } = data.content;
+  const host = new URL(data.url).hostname;
+  const isInternal = l => { try { return new URL(l.href).hostname === host; } catch { return false; } };
+  const list = items => items.length
+    ? `<div class="items">${items.map(l => `
+        <div class="item">
+          <div class="item-title">${escapeHtml(l.text) || `<span class="missing">No link text</span>`}${l.rel ? `<span class="tag">${escapeHtml(l.rel)}</span>` : ""}</div>
+          <div class="item-url">${pageLink(l.href)}</div>
+        </div>`).join("")}</div>`
+    : empty("No links here.");
+  const segment = (name, test, fix) => {
+    const items = links.fullList.filter(test);
+    return { name, count: items.length, fix: fix && items.length > 0, html: () => list(items) };
+  };
+  renderSegments(panel("links"), "Links", [
+    segment("All", () => true),
+    segment("Internal", isInternal),
+    segment("External", l => !isInternal(l)),
+    segment("Nofollow", l => l.rel.toLowerCase().includes("nofollow")),
+    segment("No text", l => l.text === "", true),
+    segment("Short text", l => l.text.length > 0 && l.text.length < 3, true)
+  ]);
 }
-
-function subtabWithAudit(key, label, auditField = null, help = null) {
-  const iconSvg = auditField ? statusIcon(auditField, 14) : "";
-  const helpIcon = help
-    ? `<a href="${help.link}" target="_blank" class="help-icon" title="${help.description}">
-        <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10"></circle>
-          <path d="M9.09 9a3 3 0 0 1 5.81 1c0 2-3 3-3 3"></path>
-          <path d="M12 17h.01"></path>
-        </svg>
-      </a>` : "";
-
-  return `<div class="subtab" data-link="${key}">${label}${iconSvg}${helpIcon}</div>`;
-}
-
-//------------------------------------//
-// IMAGES TAB Rendering
-//------------------------------------//
 
 function renderImages(data) {
-  if (!data || !data.content || !data.content.images) {
-    document.getElementById('images').innerHTML = `<div class="warn">No image data available.</div>`;
-    return;
-  }
-
-  const images = data.content.images;
-  const totalImagesCount = images.total;
-
-  let html = `<div class="card">`;
-  html += `<div class="subtabs">`;
-
-  html += imageSubtabWithAudit("total", `All (${totalImagesCount})`);
-  html += imageSubtabWithAudit("withalt", `With Alt (${images.withAlt})`);
-  html += imageSubtabWithAudit("withoutalt", `Without Alt (${images.withoutAlt})`, audit.images, {
-    description: "Alt text improves accessibility and allows image indexing by search engines.",
-    link: "https://developers.google.com/search/docs/appearance/structured-data/image-license-metadata#general-guidelines"
-  });
-  html += imageSubtabWithAudit("nosrcset", `No Srcset (${images.listWithoutSrcset.length})`, audit.srcset, {
-    description: "Srcset enables responsive images for faster loading and better display on different devices.",
-    link: "https://developer.mozilla.org/en-US/docs/Web/HTML/Element/img#attr-srcset"
-  });
-
-  html += `</div><div id="images-detail" class="images-detail-container"></div></div>`;
-  document.getElementById('images').innerHTML = html;
-
-  document.querySelectorAll('.subtab').forEach(tab => {
-    tab.addEventListener('click', () => {
-      document.querySelectorAll('.subtab').forEach(t => t.classList.remove('active'));
-      tab.classList.add('active');
-
-      const type = tab.dataset.img;
-      let displayImages = [];
-
-      const allUnifiedImages = [].concat(
-        images.listWithAlt.map(img => ({
-          src: img.src,
-          alt: img.alt,
-          hasSrcset: !images.listWithoutSrcset.includes(img.src)
-        })),
-        images.listWithoutAlt.map(src => ({
-          src: src,
-          alt: null,
-          hasSrcset: !images.listWithoutSrcset.includes(src)
-        }))
-      );
-
-      const uniqueUnifiedImages = [];
-      const seenSrcs = new Set();
-      allUnifiedImages.forEach(img => {
-        if (!seenSrcs.has(img.src)) {
-          uniqueUnifiedImages.push(img);
-          seenSrcs.add(img.src);
-        }
-      });
-
-
-      if (type === 'total') {
-        displayImages = uniqueUnifiedImages;
-      } else if (type === 'withalt') {
-        displayImages = uniqueUnifiedImages.filter(img => img.alt !== null);
-      } else if (type === 'withoutalt') {
-        displayImages = uniqueUnifiedImages.filter(img => img.alt === null);
-      } else if (type === 'nosrcset') {
-        displayImages = uniqueUnifiedImages.filter(img => !img.hasSrcset);
-      }
-
-      let imagesContentHtml = '';
-      if (displayImages.length > 0) {
-        imagesContentHtml = `<div class="images-container">`;
-        imagesContentHtml += displayImages.map(img => `
-          <div class="image-item">
-            <div class="image-source"><span class="image-label">Source:</span> <a href="${img.src}" target="_blank">${img.src}</a></div>
-            <div class="image-alt-text"><span class="image-label">Alt Text:</span> ${img.alt !== null ? img.alt : '<span class="image-warn">Missing</span>'}</div>
-            <div class="image-srcset-status"><span class="image-label">Srcset:</span> ${img.hasSrcset ? '✔ Present' : '<span class="image-warn">✖ Missing</span>'}</div>
-          </div>`).join('');
-        imagesContentHtml += `</div>`;
-      } else {
-        imagesContentHtml = `<div class="warn">No images found for this category.</div>`;
-      }
-
-      document.getElementById('images-detail').innerHTML = imagesContentHtml;
-    });
-  });
-
-  document.querySelector('.subtab[data-img="total"]').click();
+  const { images } = data.content;
+  const noSrcset = new Set(images.listWithoutSrcset);
+  const bySrc = new Map();
+  [...images.listWithAlt, ...images.listWithoutAlt.map(src => ({ src, alt: "" }))].forEach(i => { if (!bySrc.has(i.src)) bySrc.set(i.src, i); });
+  const all = [...bySrc.values()];
+  const list = items => items.length
+    ? `<div class="items">${items.map(i => `
+        <div class="item item-image">
+          ${/^(https?:|data:image\/)/i.test(i.src) ? `<img src="${escapeHtml(i.src)}" alt="" loading="lazy">` : `<span class="thumb"></span>`}
+          <div>
+            <div class="item-title">${escapeHtml(i.alt) || `<span class="missing">No alt text</span>`}${noSrcset.has(i.src) ? `<span class="tag">no srcset</span>` : ""}</div>
+            <div class="item-url">${pageLink(i.src.length > 300 ? i.src.slice(0, 80) + "…" : i.src)}</div>
+          </div>
+        </div>`).join("")}</div>`
+    : empty("No images here.");
+  const segment = (name, test, fix) => {
+    const items = all.filter(test);
+    return { name, count: items.length, fix: fix && items.length > 0, html: () => list(items) };
+  };
+  renderSegments(panel("images"), "Images", [
+    segment("All", () => true),
+    segment("No alt text", i => !i.alt, true),
+    segment("With alt text", i => i.alt),
+    segment("No srcset", i => noSrcset.has(i.src))
+  ]);
 }
 
-function imageSubtabWithAudit(key, label, auditField = null, help = null) {
-  const iconSvg = auditField ? statusIcon(auditField, 14) : "";
-  const helpIcon = help
-    ? `<a href="${help.link}" target="_blank" class="help-icon" title="${help.description}">
-        <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10"></circle>
-          <path d="M9.09 9a3 3 0 0 1 5.81 1c0 2-3 3-3 3"></path>
-          <path d="M12 17h.01"></path>
-        </svg>
-      </a>` : "";
-
-  return `<div class="subtab" data-img="${key}">${label}${iconSvg}${helpIcon}</div>`;
+function renderIndexing(data) {
+  const { google, files } = data;
+  const readable = files.robots.status === 200 && !looksLikeHtml(files.robots);
+  renderSegments(panel("indexing"), "Indexing", [
+    { name: "Well-known paths", count: countFixes(google.wellKnown) || undefined, fix: true, html: () => renderRows(google.wellKnown) },
+    { name: "robots.txt", html: () => readable ? `<pre>${escapeHtml(files.robots.text.slice(0, 20000))}</pre>` : empty("No readable robots.txt.") }
+  ]);
 }
 
-//------------------------------------//
-// FINAL RENDER DISPATCHER
-//------------------------------------//
+function renderAi(data) {
+  const { eligibility, controls, agents } = data.google;
+  // The first eligibility row sums up the others, so it is not counted.
+  const segment = (name, rows, counted = rows) => ({ name, count: countFixes(counted) || undefined, fix: true, html: () => renderRows(rows) });
+  renderSegments(panel("ai"), "AI", [
+    segment("Google AI features", eligibility, eligibility.slice(1)), segment("Usage controls", controls), segment("AI agents", agents)
+  ]);
+}
+
+function renderTools() {
+  const url = encodeURIComponent(currentUrl);
+  const tools = [
+    ["PageSpeed Insights", "Speed and accessibility on mobile and desktop", `https://pagespeed.web.dev/report?url=${url}`],
+    ["Rich Results Test", "Which Google rich results the page can get", `https://search.google.com/test/rich-results?url=${url}`],
+    ["Schema.org Validator", "Checks structured data", `https://validator.schema.org/#url=${url}`],
+    ["W3C Validator", "Checks HTML syntax", `https://validator.w3.org/nu/?doc=${url}`],
+    ["Open Graph Preview", "How the page looks when shared", `https://og.prevue.me/?urlInput=${url}`],
+    ["LLMs.txt Generator", "For AI services that read llms.txt. Google Search ignores it", "https://chromewebstore.google.com/detail/llmstxt-generator/hkfhiobimmpeimihkebmpmppjlkofjie"]
+  ];
+  panel("tools").innerHTML = `<h2>Tools</h2><div class="rows">${tools.map(([name, text, href]) =>
+    `<a class="tool" href="${href}" target="_blank"><span class="label">${name}</span><span class="value">${text}</span>${svg(`<path d="M7 17L17 7M9 7h8v8"/>`, 14)}</a>`).join("")}</div>`;
+}
+
+function renderAbout() {
+  panel("about").innerHTML = `<h2>SEO Auditor ${chrome.runtime.getManifest().version}</h2>
+    <p>Audits the open page against Google's published Search documentation. It runs in your browser and only contacts the site you are auditing.</p>
+    <p><a href="https://github.com/plainsignal/seo-auditor" target="_blank">Source code</a></p>
+    <p>Developed by <a href="https://plainsignal.com/?utm_source=seo_auditor_chrome_extension&utm_medium=chrome_extension&utm_campaign=tools" target="_blank">PlainSignal</a>, privacy-focused website analytics.</p>`;
+}
 
 function renderAll(data) {
-  renderOverview(data);
-  renderMeta(data.meta);
-  renderIndexing(data.robotsTxt, data.sitemapXml, data.inSitemap, data.llmsTxt, data.llmsFullTxt);
+  const checks = pageChecks(data);
+  const { eligibility, agents, controls, wellKnown } = data.google;
+
+  // The first eligibility row sums up the others; the overview shows it as the verdict.
+  const all = [...eligibility.slice(1), ...checks.meta, ...checks.headings, ...checks.words, ...checks.links, ...checks.images, ...wellKnown, ...agents, ...controls];
+  renderOverview(data, all);
+  renderMeta(data, checks.meta);
   renderHeadings(data);
   renderLinks(data);
   renderImages(data);
+  renderIndexing(data);
+  renderAi(data);
   renderTools();
   renderAbout();
+
+  setCount("overview", countFixes(all));
+  setCount("meta", countFixes(checks.meta));
+  setCount("headings", countFixes(checks.headings));
+  setCount("links", countFixes(checks.links));
+  setCount("images", countFixes(checks.images));
+  setCount("indexing", countFixes(wellKnown));
+  setCount("ai", countFixes(eligibility.slice(1)) + countFixes(agents));
 }
