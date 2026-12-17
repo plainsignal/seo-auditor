@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "SEO Auditor",
-  "version": "1.1.1",
-  "description": "SEO Auditor is a SEO analyzer & checker app. Audits title, meta tags, accessibility, robots.txt, sitemap inclusion & indexability.",
+  "version": "1.1.2",
+  "description": "Audits any page against Google's Search docs: indexing, meta tags, eligibility for AI Overviews and AI Mode, and AI agent readiness.",
   "permissions": [
     "scripting",
     "activeTab"
