@@ -32,14 +32,18 @@ SEO Auditor is a powerful Chrome Extension that performs instant, full on-page S
 ├── extension
 │ ├── background.js
 │ ├── content.js
+│ ├── fonts               # Instrument Sans and JetBrains Mono (SIL OFL), the fonts of plainsignal.com
 │ ├── google-criteria.js
 │ ├── icons
 │ │ ├── icon128.png
 │ │ ├── icon16.png
-│ │ └── icon48.png
+│ │ ├── icon48.png
+│ │ └── plainsignal.png
 │ ├── manifest.json
+│ ├── popup.css
 │ ├── popup.html
-│ └── popup.js
+│ ├── popup.js
+│ └── rings.svg
 ├── test
 │ └── google-criteria.test.js
 ├── LICENSE
