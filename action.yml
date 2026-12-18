@@ -1,0 +1,64 @@
+name: PlainSignal SEO Auditor
+description: Audit the HTML pages of your site against Google's Search docs, AI Overviews and AI Mode included, on every change.
+author: PlainSignal
+branding:
+  icon: search
+  color: green
+
+inputs:
+  path:
+    description: Folder of the site's HTML files, relative to the repository, such as public, dist or _site.
+    default: "."
+  site-url:
+    description: The site's public address, such as https://example.com, or https://user.github.io/repo/ for a project site. Pages are opened at this address, so canonical and link checks see real URLs. Defaults to the CNAME file in path.
+    default: ""
+  scan:
+    description: "auto: the changed pages on a pull request or push, every page otherwise. changed: only the changed pages. full: every page."
+    default: auto
+  files:
+    description: Pages to audit instead, relative to the repository, one per line or comma separated, such as the output of a changed-files step.
+    default: ""
+  exclude:
+    description: Pages to skip, as globs relative to path, one per line or comma separated, such as drafts/**. The error page is skipped by default.
+    default: 404.html
+  clean-urls:
+    description: Set to true when the site serves about.html at /about, without .html.
+    default: "false"
+  ignore-checks:
+    description: Check ids to leave out, comma separated, such as srcset, internalLinks. The README lists the ids.
+    default: ""
+  fail-on:
+    description: "fix: fail the job when any page has an issue to fix. never: only report."
+    default: fix
+  comment:
+    description: Set to true to post the report as a pull request comment, updated on each run. Needs permissions pull-requests write.
+    default: "false"
+  github-token:
+    description: Token for the pull request comment.
+    default: ${{ github.token }}
+  allow-external:
+    description: Set to true to let pages load files from other hosts. By default only the site's own files load, so analytics never counts the audit.
+    default: "false"
+  report:
+    description: Where to write the full JSON report. Defaults to a temporary file; its path is the report output.
+    default: ""
+  chrome-path:
+    description: Chrome or Chromium to use. GitHub's hosted runners already have Chrome.
+    default: ""
+  concurrency:
+    description: How many pages to audit at once.
+    default: "4"
+
+outputs:
+  pages:
+    description: Number of pages audited.
+  fixes:
+    description: Number of issues to fix.
+  notes:
+    description: Number of notes.
+  report:
+    description: Path of the JSON report.
+
+runs:
+  using: node24
+  main: action/index.js
