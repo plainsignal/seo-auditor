@@ -57,6 +57,8 @@ class Browser {
       browser.send("Browser.getVersion").then(resolve, reject);
     });
     child.removeAllListeners("exit");
+    // If Chrome dies later, every call still waiting fails instead of hanging the job.
+    child.once("exit", code => browser.fail(new Error(`Chrome exited with code ${code}.\n${log}`)));
     return browser;
   }
 
@@ -89,7 +91,14 @@ class Browser {
     for (const listener of this.listeners) listener(message);
   }
 
+  fail(error) {
+    this.dead = error;
+    for (const { reject } of this.pending.values()) reject(error);
+    this.pending.clear();
+  }
+
   send(method, params = {}, sessionId) {
+    if (this.dead) return Promise.reject(this.dead);
     const id = this.nextId++;
     const message = { id, method, params };
     if (sessionId) message.sessionId = sessionId;
@@ -113,6 +122,7 @@ class Browser {
   }
 
   async close() {
+    if (this.dead) return fs.rmSync(this.profile, { recursive: true, force: true, maxRetries: 3 });
     try {
       await Promise.race([this.send("Browser.close"), new Promise(resolve => setTimeout(resolve, 3000))]);
     } catch { /* already gone */ }

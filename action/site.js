@@ -14,7 +14,8 @@ const TYPES = {
 };
 const contentType = file => TYPES[path.extname(file).toLowerCase()] || "application/octet-stream";
 
-const isPage = file => /\.html?$/i.test(file);
+// Google's site verification files are HTML too, but not pages.
+const isPage = file => /\.html?$/i.test(file) && !/(^|\/)google[0-9a-f]{16}\.html$/i.test(file);
 const toPosix = file => file.split(path.sep).join("/");
 
 // "https://example.com/docs" -> "https://example.com/docs/": the folder the site is served from.
@@ -57,7 +58,7 @@ function listPages(root, exclude = []) {
       const full = path.join(dir, entry.name);
       const rel = toPosix(path.relative(root, full));
       if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && isPage(entry.name) && !excluded(rel)) out.push(rel);
+      else if (entry.isFile() && isPage(rel) && !excluded(rel)) out.push(rel);
     }
   };
   walk(root);

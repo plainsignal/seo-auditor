@@ -97,15 +97,25 @@ function markdown(result, options = {}) {
   }
 
   let out = head.join("\n") + "\n";
-  const table = ["| | Page | File | To fix | Notes | Google AI features |", "|---|---|---|---:|---:|---|"];
-  let shownRows = 0;
-  for (const row of tableRows) {
-    if (out.length + table.join("\n").length + row.length > limit / 3) break;
-    table.push(row);
-    shownRows++;
+  // Short runs list every page. Long ones list the pages to fix, and fold the rest away.
+  const TABLE_HEAD = "| | Page | File | To fix | Notes | Google AI features |\n|---|---|---|---:|---:|---|";
+  const fitTable = (rows, budget) => {
+    const shown = [];
+    let size = TABLE_HEAD.length;
+    for (const row of rows) {
+      if (size + row.length > budget) break;
+      shown.push(row);
+      size += row.length + 1;
+    }
+    const more = rows.length - shown.length;
+    return `${TABLE_HEAD}\n${shown.join("\n")}\n` + (more ? `\n…and ${plural(more, "more page")}, listed in the JSON report.\n` : "");
+  };
+  const problems = order.filter(p => p.error || fixesOf(p).length).length;
+  const fold = t.pages > 20 && problems > 0;
+  out += fitTable(fold ? tableRows.slice(0, problems) : tableRows, limit / 4);
+  if (fold) {
+    out += `\n<details><summary>${plural(t.pages - problems, "page")} with nothing to fix</summary>\n\n${fitTable(tableRows.slice(problems), limit / 8)}\n</details>\n`;
   }
-  out += table.join("\n") + "\n";
-  if (shownRows < tableRows.length) out += `\n…and ${plural(tableRows.length - shownRows, "more page")}, listed in the JSON report.\n`;
 
   let shownSections = 0;
   for (const section of sections) {

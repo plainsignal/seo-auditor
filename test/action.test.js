@@ -35,6 +35,8 @@ test("listing pages honours exclude globs", () => {
   assert.equal(site.matcher(["**/draft-*.html"])("a/b/draft-1.html"), true);
   assert.equal(site.matcher(["**/draft-*.html"])("draft-1.html"), true);
   assert.equal(site.matcher(["*.html"])("a/b.html"), false);
+  assert.equal(site.isPage("google03be0ea23286d04c.html"), false);
+  assert.equal(site.isPage("google-analytics.html"), true);
 });
 
 const row = (id, status, reason = "") => ({ id, label: id, value: "v", status, reason, link: "https://docs" });
@@ -69,6 +71,13 @@ test("the report stays under its size limit", () => {
   const md = report.markdown({ ...RESULT, pages }, { limit: 60000 });
   assert.ok(md.length < 60000, `${md.length} characters`);
   assert.match(md, /more section/);
+});
+
+test("long runs fold the pages with nothing to fix away", () => {
+  const clean = Array.from({ length: 30 }, (_, i) => ({ ...RESULT.pages[0], file: `c${i}.html`, url: `${BASE}c${i}.html` }));
+  const md = report.markdown({ ...RESULT, pages: [RESULT.pages[1], ...clean] });
+  assert.match(md, /<details><summary>30 pages with nothing to fix<\/summary>/);
+  assert.ok(md.indexOf("/blog/post.html") < md.indexOf("30 pages with nothing to fix"));
 });
 
 test("annotations point at the file and escape GitHub's command syntax", () => {

@@ -41,6 +41,13 @@ function answerRequests(browser, tab, options) {
   });
 }
 
+// A page that hangs Chrome fails on its own instead of stopping the job.
+function withDeadline(promise, ms, url) {
+  let timer;
+  const deadline = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(`Timed out auditing ${url}`)), ms); });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
 async function scrape(browser, url, options) {
   const tab = await browser.newPage();
   const stops = [answerRequests(browser, tab, options)];
@@ -105,7 +112,7 @@ async function auditPages(options) {
         const url = site.pageUrl(base, job.file, options.cleanUrls);
         let result;
         try {
-          const data = await scrape(browser, url, shared);
+          const data = await withDeadline(scrape(browser, url, shared), shared.timeout * 3, url);
           const rows = overviewChecks(data, pageChecks(data, data.audit))
             .filter(r => !SKIPPED.includes(r.id) && !ignore.has(r.id));
           const pageRows = rows.filter(r => !SITE_CHECKS.includes(r.id));
