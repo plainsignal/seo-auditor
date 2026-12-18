@@ -121,12 +121,15 @@ class Browser {
     return { targetId, sessionId, send: (method, params) => this.send(method, params, sessionId) };
   }
 
+  // Waits for Chrome to exit before removing its profile, which it writes to until then.
   async close() {
-    if (this.dead) return fs.rmSync(this.profile, { recursive: true, force: true, maxRetries: 3 });
-    try {
-      await Promise.race([this.send("Browser.close"), new Promise(resolve => setTimeout(resolve, 3000))]);
-    } catch { /* already gone */ }
-    this.child.kill();
+    const exited = this.child.exitCode !== null || this.child.signalCode !== null
+      ? Promise.resolve()
+      : new Promise(resolve => this.child.once("exit", resolve));
+    if (!this.dead) this.send("Browser.close").catch(() => {});
+    const timer = setTimeout(() => this.child.kill("SIGKILL"), 5000);
+    await exited;
+    clearTimeout(timer);
     fs.rmSync(this.profile, { recursive: true, force: true, maxRetries: 3 });
   }
 }
