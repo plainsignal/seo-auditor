@@ -347,20 +347,20 @@ function evaluateGoogleCriteria(data) {
 
   const eligible = googlebot.allowed && !robotsDown && !noindex && !rules.nosnippet && (page.status === 200 || page.status === 0);
   const eligibility = [
-    { label: "Eligible for Google's AI features", value: eligible ? "No blockers found" : "Blocked", link: DOCS.aiGuide,
+    { id: "eligible", label: "Eligible for Google's AI features", value: eligible ? "No blockers found" : "Blocked", link: DOCS.aiGuide,
       result: eligible ? pass() : warn("AI Overviews and AI Mode need a page that is indexed and can show a snippet. See the failed checks below.") },
-    { label: "Public HTTP status", value: page.status ? `HTTP ${page.status}` : "Unknown", result: statusResult, link: DOCS.technical },
-    { label: "Googlebot access", value: why(googlebot), result: crawlResult, link: DOCS.robotsTxt },
-    { label: "Indexing allowed", value: noindex ? "No" : "Yes", result: indexResult, link: DOCS.robotsMeta },
-    { label: "Snippet allowed", value: rules.nosnippet ? "No" : "Yes", result: snippetResult, link: DOCS.robotsMeta },
-    { label: "data-nosnippet", value: `${agent.nosnippet} section(s) excluded`, link: DOCS.robotsMeta,
+    { id: "status", label: "Public HTTP status", value: page.status ? `HTTP ${page.status}` : "Unknown", result: statusResult, link: DOCS.technical },
+    { id: "crawl", label: "Googlebot access", value: why(googlebot), result: crawlResult, link: DOCS.robotsTxt },
+    { id: "index", label: "Indexing allowed", value: noindex ? "No" : "Yes", result: indexResult, link: DOCS.robotsMeta },
+    { id: "snippet", label: "Snippet allowed", value: rules.nosnippet ? "No" : "Yes", result: snippetResult, link: DOCS.robotsMeta },
+    { id: "nosnippet", label: "data-nosnippet", value: `${agent.nosnippet} section(s) excluded`, link: DOCS.robotsMeta,
       result: agent.nosnippetInvalid ? warn(`${agent.nosnippetInvalid} use(s) on other elements are ignored. It only works on span, div and section.`)
         : (agent.nosnippet ? info("Google leaves this text out of snippets.") : pass()) },
-    { label: "Crawlable links", value: `${agent.uncrawlableLinks} uncrawlable`, link: DOCS.links,
+    { id: "crawlLinks", label: "Crawlable links", value: `${agent.uncrawlableLinks} uncrawlable`, link: DOCS.links,
       result: agent.uncrawlableLinks ? warn("These links have no href or use javascript:. Google cannot reliably follow them.") : pass() }
   ];
   if (rules.unused.length) {
-    eligibility.push({ label: "Unused robots rules", value: rules.unused.join(", "), result: info("Google no longer uses these rules, so you can remove them."), link: DOCS.robotsMeta });
+    eligibility.push({ id: "unusedRules", label: "Unused robots rules", value: rules.unused.join(", "), result: info("Google no longer uses these rules, so you can remove them."), link: DOCS.robotsMeta });
   }
 
   // --- Controls: choices, not problems ---
@@ -368,27 +368,27 @@ function evaluateGoogleCriteria(data) {
   const other = verdict("googleother");
   const training = robots.groups.some(g => g.agents.includes("__usage_ai-training"));
   const controls = [
-    { label: "Google-Extended", value: extended.allowed ? "Allowed" : `Blocked by ${why(extended)}`, link: DOCS.googleExtended,
+    { id: "googleExtended", label: "Google-Extended", value: extended.allowed ? "Allowed" : `Blocked by ${why(extended)}`, link: DOCS.googleExtended,
       result: info(extended.allowed ? "Google may use this page to train its AI models and to ground the Gemini app. Does not affect Search."
         : "Opted out of Gemini training and grounding outside Search. Does not affect Search ranking, AI Overviews or AI Mode.") },
-    { label: "GoogleOther", value: other.allowed ? "Allowed" : `Blocked by ${why(other)}`, link: DOCS.aiControls,
+    { id: "googleOther", label: "GoogleOther", value: other.allowed ? "Allowed" : `Blocked by ${why(other)}`, link: DOCS.aiControls,
       result: info("Google's generic crawler for non-Search uses such as research. Does not affect Search.") },
-    { label: "Shared AI training signal", value: training ? "Present in robots.txt" : "Not set", link: DOCS.trainingSignal,
+    { id: "trainingSignal", label: "Shared AI training signal", value: training ? "Present in robots.txt" : "Not set", link: DOCS.trainingSignal,
       result: info("The __usage_ai-training user agent is a cross-provider opt-out. Google plans to support it in early 2027.") },
-    { label: "Search generative AI control", value: "Check in Search Console", link: DOCS.searchConsoleAiControl,
+    { id: "searchConsole", label: "Search generative AI control", value: "Check in Search Console", link: DOCS.searchConsoleAiControl,
       result: info("This site setting can exclude you from AI Overviews and AI Mode. It is not visible from outside, so confirm it yourself.") }
   ];
 
   // --- Agent readiness ---
   const count = (n, reason) => n ? warn(`${n} ${reason}`) : pass();
   const agents = [
-    { label: "Form fields with labels", value: `${agent.fields - agent.unlabelledFields} of ${agent.fields}`, link: DOCS.agents,
+    { id: "fields", label: "Form fields with labels", value: `${agent.fields - agent.unlabelledFields} of ${agent.fields}`, link: DOCS.agents,
       result: count(agent.unlabelledFields, "field(s) have no label. Agents use the label to tell what a field is for.") },
-    { label: "Buttons with a name", value: `${agent.buttons - agent.unnamedButtons} of ${agent.buttons}`, link: DOCS.agents,
+    { id: "buttons", label: "Buttons with a name", value: `${agent.buttons - agent.unnamedButtons} of ${agent.buttons}`, link: DOCS.agents,
       result: count(agent.unnamedButtons, "button(s) have no text or accessible name.") },
-    { label: "Real buttons and links", value: `${agent.fakeButtons} clickable div/span`, link: DOCS.agents,
+    { id: "fakeButtons", label: "Real buttons and links", value: `${agent.fakeButtons} clickable div/span`, link: DOCS.agents,
       result: count(agent.fakeButtons, "clickable div or span element(s) lack a role and tabindex. Use <button> or <a>. Only inline onclick handlers are detected.") },
-    { label: "Control size", value: `${agent.tinyControls} too small`, link: DOCS.agents,
+    { id: "tinyControls", label: "Control size", value: `${agent.tinyControls} too small`, link: DOCS.agents,
       result: count(agent.tinyControls, "visible control(s) are 8px or smaller. Agents may skip them.") }
   ];
 
@@ -399,21 +399,21 @@ function evaluateGoogleCriteria(data) {
   const sitemapResult = evaluateSitemaps(sitemaps, pageUrls);
   const llmsNote = "Optional. Google Search ignores it: it neither helps nor harms visibility. Other AI services may read it.";
   const wellKnown = [
-    { label: "/robots.txt", value: isFile(files.robots) ? `Found, ${robots.groups.length} group(s)` : `HTTP ${files.robots.status || "error"}`, result: evaluateRobotsFile(files.robots), link: DOCS.robotsTxt },
-    { label: "Sitemap", value: sitemaps.files.map(f => f.parsed ? `${f.url} (${f.parsed.type}, ${f.parsed.locs.length} entries)` : `${f.url} (unreadable)`).join("\n"), result: sitemapResult.file, link: DOCS.sitemap },
-    { label: "This page in the sitemap", value: sitemapResult.inclusion.ok && !sitemapResult.inclusion.info ? "Found" : "Not found", result: sitemapResult.inclusion, link: DOCS.sitemap },
-    { label: "/.well-known/ucp", value: isJson(files.ucp) ? "Found" : "Not found", link: DOCS.ucp,
+    { id: "robotsFile", label: "/robots.txt", value: isFile(files.robots) ? `Found, ${robots.groups.length} group(s)` : `HTTP ${files.robots.status || "error"}`, result: evaluateRobotsFile(files.robots), link: DOCS.robotsTxt },
+    { id: "sitemap", label: "Sitemap", value: sitemaps.files.map(f => f.parsed ? `${f.url} (${f.parsed.type}, ${f.parsed.locs.length} entries)` : `${f.url} (unreadable)`).join("\n"), result: sitemapResult.file, link: DOCS.sitemap },
+    { id: "sitemapInclusion", label: "This page in the sitemap", value: sitemapResult.inclusion.ok && !sitemapResult.inclusion.info ? "Found" : "Not found", result: sitemapResult.inclusion, link: DOCS.sitemap },
+    { id: "ucp", label: "/.well-known/ucp", value: isJson(files.ucp) ? "Found" : "Not found", link: DOCS.ucp,
       result: optionalJson(files.ucp, "Only for shops that use Universal Commerce Protocol, so AI agents can find their checkout features.") },
-    { label: "/.well-known/assetlinks.json", value: isJson(files.assetLinks) ? "Found" : "Not found", link: DOCS.assetLinks,
+    { id: "assetLinks", label: "/.well-known/assetlinks.json", value: isJson(files.assetLinks) ? "Found" : "Not found", link: DOCS.assetLinks,
       result: optionalJson(files.assetLinks, "Only for sites linked to an Android app. Not a ranking factor.") },
-    { label: "/llms.txt", value: isFile(files.llms) ? "Found" : "Not found", result: info(llmsNote), link: DOCS.aiGuide },
-    { label: "/llms-full.txt", value: isFile(files.llmsFull) ? "Found" : "Not found", result: info(llmsNote), link: DOCS.aiGuide }
+    { id: "llms", label: "/llms.txt", value: isFile(files.llms) ? "Found" : "Not found", result: info(llmsNote), link: DOCS.aiGuide },
+    { id: "llmsFull", label: "/llms-full.txt", value: isFile(files.llmsFull) ? "Found" : "Not found", result: info(llmsNote), link: DOCS.aiGuide }
   ];
 
   return {
     eligible,
     indexable: googlebot.allowed && !noindex && (page.status === 200 || page.status === 0),
-    rules, eligibility, controls, agents, wellKnown,
+    rules, rawRules, googlebot, robotsDown, eligibility, controls, agents, wellKnown,
     sitemap: sitemapResult,
     structuredData: evaluateStructuredData(meta),
     hreflang: evaluateHreflang(meta.hreflang, pageUrls)
@@ -421,5 +421,5 @@ function evaluateGoogleCriteria(data) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { parseRobotsTxt, robotsVerdict, evaluateRobotsFile, combineRobotsRules, parseSitemap, evaluateSitemaps, evaluateStructuredData, evaluateHreflang, evaluateGoogleCriteria, stripHash };
+  module.exports = { googlebotHeaderRules, parseRobotsTxt, robotsVerdict, evaluateRobotsFile, combineRobotsRules, parseSitemap, evaluateSitemaps, evaluateStructuredData, evaluateHreflang, evaluateGoogleCriteria, stripHash };
 }

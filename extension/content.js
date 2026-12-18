@@ -1,3 +1,19 @@
+// An element as a short opening tag plus the start of its text, e.g. <button class="buy"> "Add to cart".
+function describeElement(el) {
+  const cut = (text, max) => text.length > max ? text.slice(0, max - 1) + "…" : text;
+  const attrs = ["id", "class", "name", "type", "role", "href", "src", "placeholder", "aria-label"]
+    .filter(name => el.hasAttribute(name) && el.getAttribute(name).trim())
+    .map(name => `${name}="${cut(el.getAttribute(name).trim().replace(/\s+/g, " "), 60)}"`);
+  if (el.hasAttribute("onclick")) attrs.push("onclick");
+  const text = cut((el.textContent || "").replace(/\s+/g, " ").trim(), 40);
+  return `<${el.tagName.toLowerCase()}${attrs.map(a => " " + a).join("")}>` + (text ? ` "${text}"` : "");
+}
+
+// Only function declarations at the top level: this file is injected again on every audit.
+function describeAll(elements) {
+  return elements.slice(0, 25).map(describeElement);
+}
+
 function scrapePage() {
   const meta = {};
 
@@ -13,6 +29,7 @@ function scrapePage() {
   meta.canonicalRaw = canonical ? canonical.getAttribute("href") || "" : "";
   meta.canonicalCount = new Set(canonicals.map(c => c.href)).size;
   meta.canonicalInHead = canonicals.every(c => document.head.contains(c));
+  meta.canonicalList = [...new Set(canonicals.map(c => c.getAttribute("href") || ""))];
 
   // Favicon
   const favicon = document.querySelector('link[rel="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"]');
@@ -156,22 +173,37 @@ function scrapePage() {
     .filter(visible);
   const nosnippet = Array.from(document.querySelectorAll("[data-nosnippet]"));
   const nosnippetValid = nosnippet.filter(el => ["SPAN", "DIV", "SECTION"].includes(el.tagName));
+  const uncrawlable = Array.from(document.querySelectorAll('a[href^="javascript:" i], a[onclick]:not([href]), a[routerlink]:not([href])'));
+  const unlabelled = fields.filter(el => !(el.labels && el.labels.length) && !el.getAttribute("aria-label") &&
+    !el.getAttribute("aria-labelledby") && !el.title);
+  // A submit input without a value still gets a default name from the browser.
+  const unnamed = buttons.filter(el => el.type !== "submit" || el.tagName !== "INPUT").filter(el => !hasName(el));
+  const fake = Array.from(document.querySelectorAll("div[onclick]:not([role][tabindex]), span[onclick]:not([role][tabindex])"));
+  // 1px boxes are text hidden for screen readers, not real controls.
+  const tiny = [...buttons, ...fields].filter(el => {
+    const { width, height } = size(el);
+    return Math.min(width, height) > 1 && Math.min(width, height) <= 8;
+  });
+  const nosnippetOther = nosnippet.filter(el => !nosnippetValid.includes(el));
   const agent = {
     nosnippet: nosnippetValid.length,
-    nosnippetInvalid: nosnippet.length - nosnippetValid.length,
-    uncrawlableLinks: document.querySelectorAll('a[href^="javascript:" i], a[onclick]:not([href]), a[routerlink]:not([href])').length,
+    nosnippetInvalid: nosnippetOther.length,
+    uncrawlableLinks: uncrawlable.length,
     fields: fields.length,
-    unlabelledFields: fields.filter(el => !(el.labels && el.labels.length) && !el.getAttribute("aria-label") &&
-      !el.getAttribute("aria-labelledby") && !el.title).length,
+    unlabelledFields: unlabelled.length,
     buttons: buttons.length,
-    // A submit input without a value still gets a default name from the browser.
-    unnamedButtons: buttons.filter(el => el.type !== "submit" || el.tagName !== "INPUT").filter(el => !hasName(el)).length,
-    fakeButtons: document.querySelectorAll("div[onclick]:not([role][tabindex]), span[onclick]:not([role][tabindex])").length,
-    // 1px boxes are text hidden for screen readers, not real controls.
-    tinyControls: [...buttons, ...fields].filter(el => {
-      const { width, height } = size(el);
-      return Math.min(width, height) > 1 && Math.min(width, height) <= 8;
-    }).length
+    unnamedButtons: unnamed.length,
+    fakeButtons: fake.length,
+    tinyControls: tiny.length,
+    // Short descriptions of the elements, so a fix prompt can point at them.
+    elements: {
+      nosnippetInvalid: describeAll(nosnippetOther),
+      uncrawlableLinks: describeAll(uncrawlable),
+      unlabelledFields: describeAll(unlabelled),
+      unnamedButtons: describeAll(unnamed),
+      fakeButtons: describeAll(fake),
+      tinyControls: describeAll(tiny)
+    }
   };
 
   return {

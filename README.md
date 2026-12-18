@@ -20,6 +20,7 @@ SEO Auditor is a powerful Chrome Extension that performs instant, full on-page S
 - ✅ Technical SEO signals (structured data, charset, viewport, Open Graph completeness)
 - ✅ Color-coded audit scores, helpful suggestions, official documentation links
 - ✅ Overview that lists what to fix first, with a search result preview
+- ✅ AI fix prompts: copy a ready-made prompt for one check, one section or a whole tab, naming the exact images, links and elements to fix, and paste it into an AI coding agent
 - ✅ Light and dark mode
 - ✅ Fully client-side, no servers, no tracking, no data collection
 - ✅ Chrome Manifest v3 compliant
@@ -43,9 +44,11 @@ SEO Auditor is a powerful Chrome Extension that performs instant, full on-page S
 │ ├── popup.css
 │ ├── popup.html
 │ ├── popup.js
+│ ├── prompts.js          # Fix prompts for AI agents, built from the audit
 │ └── rings.svg
 ├── test
-│ └── google-criteria.test.js
+│ ├── google-criteria.test.js
+│ └── prompts.test.js
 ├── LICENSE
 ├── README.md
 ```
