@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "SEO Auditor",
-  "version": "1.1.2",
-  "description": "Audits any page against Google's Search docs: indexing, meta tags, eligibility for AI Overviews and AI Mode, and AI agent readiness.",
+  "version": "1.2.0",
+  "description": "Audits any page against Google's Search docs, AI Overviews and AI Mode included, and writes prompts for AI agents to fix issues.",
   "permissions": [
     "scripting",
     "activeTab"
