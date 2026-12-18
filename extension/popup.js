@@ -651,7 +651,6 @@ function renderTools() {
     ["Rich Results Test", "Which Google rich results the page can get", `https://search.google.com/test/rich-results?url=${url}`],
     ["Schema.org Validator", "Checks structured data", `https://validator.schema.org/#url=${url}`],
     ["W3C Validator", "Checks HTML syntax", `https://validator.w3.org/nu/?doc=${url}`],
-    ["Open Graph Preview", "How the page looks when shared", `https://og.prevue.me/?urlInput=${url}`],
     ["LLMs.txt Generator", "For AI services that read llms.txt. Google Search ignores it", "https://chromewebstore.google.com/detail/llmstxt-generator/hkfhiobimmpeimihkebmpmppjlkofjie"]
   ];
   renderPanel("tools", `<div class="tools">${tools.map(([name, text, href]) =>

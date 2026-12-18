@@ -366,6 +366,7 @@ pre { margin: 16px var(--pad); padding: 12px 14px; border: 1px solid var(--line)
 
 .tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; border-bottom: 1px solid var(--line); background: var(--line); }
 .tool { position: relative; display: flex; flex-direction: column; gap: 4px; min-height: 104px; padding: 18px 44px 18px var(--pad); background: var(--panel); color: var(--text); font-size: 13px; line-height: 1.45; text-decoration: none; }
+.tool:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .tool b { color: var(--ink); font-size: 15px; font-weight: 500; letter-spacing: -0.01em; }
 .tool svg { position: absolute; top: 20px; right: 18px; color: var(--muted); transition: transform 0.15s; }
 .tool:hover { background: var(--bg); }
