@@ -160,7 +160,10 @@ const svg = (body, size = 18) =>
 const ICONS = {
   chevron: `<path d="M9 6l6 6-6 6"/>`,
   arrow: `<path d="M5 12h14M13 6l6 6-6 6"/>`,
-  external: `<path d="M7 17L17 7M9 7h8v8"/>`
+  external: `<path d="M7 17L17 7M9 7h8v8"/>`,
+  sparkle: `<path d="M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z"/>`,
+  copy: `<path d="M9 9h11v11H9z"/><path d="M5 15H4V4h11v1"/>`,
+  check: `<path d="M5 13l4 4L19 7"/>`
 };
 
 const TABS = [
@@ -183,11 +186,18 @@ const panel = id => document.getElementById(id);
 const empty = text => `<p class="empty">${text}</p>`;
 
 // Every tab has the same frame: a head that stays put, then a body that scrolls.
-function renderPanel(id, body, meta = "") {
+// With `issues`, the head offers one prompt that fixes everything on the tab.
+function headHtml(id, meta, issues = []) {
   const tab = TABS.find(t => t.id === id);
-  panel(id).innerHTML = `
-    <header class="head"><h2>${tab.label}</h2><span class="head-meta">${meta}</span></header>
-    <div class="panel-body">${body}</div>`;
+  const button = issues.length ? `
+    <button type="button" class="head-ai" data-preview="${promptKey(issues, `${tab.label}: ${plural(issues.length, "issue")} to fix`)}" title="Open one prompt that fixes everything to fix on this tab">
+      ${svg(ICONS.sparkle, 14)}Fix with AI<span>${issues.length}</span>
+    </button>` : "";
+  return `<header class="head"><h2>${tab.label}</h2><span class="head-meta">${meta}</span>${button}</header>`;
+}
+
+function renderPanel(id, body, meta = "", issues = []) {
+  panel(id).innerHTML = `${headHtml(id, meta, issues)}<div class="panel-body">${body}</div>`;
 }
 
 TABS.forEach(t => renderPanel(t.id, `<p class="loading">Auditing this page</p>`));
@@ -238,14 +248,140 @@ const STATUS_ICONS = {
 };
 const STATUS_NAMES = { fix: "To fix", note: "Note", pass: "Passed" };
 
-// A one-line check that opens for the reason, the full value and the documentation.
-function renderRow({ label, value = "", result, link, about }) {
+//------------------------------------//
+// AI FIX PROMPTS: one per row, per section and per tab
+//------------------------------------//
+
+let pageData = null;
+const PROMPTS = new Map();
+
+// Buttons carry a key to their prompt, never the text itself.
+function promptKey(issues, title) {
+  const key = String(PROMPTS.size + 1);
+  PROMPTS.set(key, { text: promptText(issues, pageData.url), title });
+  return key;
+}
+
+const issueOf = row => pageData ? issueForRow(pageData, row) : null;
+const issuesOf = rows => rows.map(issueOf).filter(Boolean);
+const fixIssues = rows => issuesOf(rows.filter(r => !r.result.ok));
+const noteIssues = rows => issuesOf(rows.filter(r => r.result.ok && r.result.info));
+
+// A small sparkle button that copies the prompt for one row or one item.
+const copyButton = (key, what) =>
+  `<button type="button" class="ai-copy" data-copy="${key}" title="${escapeHtml(`Copy a prompt that fixes ${what} with an AI agent`)}" aria-label="Copy AI fix prompt">${svg(ICONS.sparkle, 14)}</button>`;
+
+// The bar at the top of a section: what one prompt would fix, with Preview and Copy.
+function fixBar(issues, title, tone = "fix") {
+  if (!issues.length) return "";
+  const key = promptKey(issues, title);
+  const task = issue => issue.task.replace("{page}", "this page");
+  const what = escapeHtml(issues.length === 1 ? task(issues[0]) : issues.map(i => i.label || task(i)).join(" · "));
+  return `
+    <div class="fixbar ${tone}">
+      <span class="fixbar-icon">${svg(ICONS.sparkle, 16)}</span>
+      <div class="fixbar-text"><b>${tone === "fix" ? "Fix this section with AI" : "Suggestions for an AI agent"}</b><span title="${what}">${what}</span></div>
+      <button type="button" class="btn ghost" data-preview="${key}">Preview</button>
+      <button type="button" class="btn primary" data-copy="${key}">${svg(ICONS.copy, 14)}Copy prompt</button>
+    </div>`;
+}
+
+// The fix issues of a section, or else its notes, so a section is never empty-handed.
+function sectionBar(rows, title) {
+  const fixes = fixIssues(rows);
+  return fixes.length ? fixBar(fixes, title) : fixBar(noteIssues(rows), title, "note");
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const area = Object.assign(document.createElement("textarea"), { value: text });
+    document.body.append(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+  }
+}
+
+const toast = document.getElementById("toast");
+let toastTimer;
+function showToast(text) {
+  toast.innerHTML = `${svg(ICONS.check, 16)}<span>${escapeHtml(text)}</span>`;
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 2600);
+}
+
+// The button shows a tick for a moment, so the copy is confirmed where the eye is.
+function confirmCopied(button) {
+  if (button.dataset.copied) return;
+  const html = button.innerHTML;
+  button.dataset.copied = "true";
+  button.innerHTML = button.classList.contains("ai-copy") ? svg(ICONS.check, 14) : `${svg(ICONS.check, 14)}Copied`;
+  setTimeout(() => { button.innerHTML = html; delete button.dataset.copied; }, 1600);
+}
+
+const sheet = document.getElementById("sheet");
+const sheetText = document.getElementById("sheet-text");
+const sheetCopy = document.getElementById("sheet-copy");
+const COPY_LABEL = `${svg(ICONS.copy, 14)}Copy prompt`;
+let sheetOpener = null;
+
+function openSheet(key, opener) {
+  const prompt = PROMPTS.get(key);
+  document.getElementById("sheet-title").textContent = prompt.title;
+  sheetText.value = prompt.text;
+  sheetCopy.innerHTML = COPY_LABEL;
+  sheetOpener = opener;
+  sheet.hidden = false;
+  sheetText.scrollTop = 0;
+  sheetCopy.focus();
+}
+
+function closeSheet() {
+  sheet.hidden = true;
+  sheetOpener?.focus();
+}
+
+sheet.addEventListener("click", e => { if (e.target.closest("[data-close]")) closeSheet(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !sheet.hidden) closeSheet(); });
+// After an edit, the button offers to copy again.
+sheetText.addEventListener("input", () => { sheetCopy.innerHTML = COPY_LABEL; });
+sheetCopy.addEventListener("click", async () => {
+  await copyText(sheetText.value);
+  // The button itself confirms it: a toast would cover the sheet's footer.
+  sheetCopy.innerHTML = `${svg(ICONS.check, 14)}Copied`;
+});
+
+document.getElementById("content").addEventListener("click", async e => {
+  const copy = e.target.closest("[data-copy]");
+  const preview = e.target.closest("[data-preview]");
+  if (!copy && !preview) return;
+  // Buttons sit inside <summary>; a click must not also open or close the row.
+  e.preventDefault();
+  if (preview) return openSheet(preview.dataset.preview, preview);
+  await copyText(PROMPTS.get(copy.dataset.copy).text);
+  confirmCopied(copy);
+  showToast("Prompt copied. Paste it into your AI agent.");
+});
+
+// A one-line check that opens for the reason, the full value, the fix prompt and the documentation.
+function renderRow(row) {
+  const { label, value = "", result, link, about } = row;
   const status = statusOf(result);
   const text = String(value);
+  const issue = issueOf(row);
+  const key = issue && promptKey([issue], `${label}: ${issue.task.replace("{page}", "this page")}`);
   const parts = [];
   if (result.reason) parts.push(`<p class="reason">${escapeHtml(result.reason)}</p>`);
   if (text.length > 40 || text.includes("\n")) parts.push(`<p class="full">${escapeHtml(text)}</p>`);
   if (about) parts.push(`<p class="explain">${escapeHtml(about)}</p>`);
+  if (issue) parts.push(`
+    <div class="prompt">
+      <div class="prompt-head"><span>${svg(ICONS.sparkle, 12)}AI fix prompt</span><button type="button" class="btn small" data-copy="${key}">${svg(ICONS.copy, 13)}Copy</button></div>
+      <pre>${escapeHtml(PROMPTS.get(key).text)}</pre>
+    </div>`);
   parts.push(`<a class="more" href="${link}" target="_blank">Read the documentation</a>`);
   return `
     <details class="check ${status}">
@@ -253,6 +389,7 @@ function renderRow({ label, value = "", result, link, about }) {
         <span class="status" title="${STATUS_NAMES[status]}">${svg(STATUS_ICONS[status], 16)}</span>
         <span class="label">${escapeHtml(label)}</span>
         <span class="value">${escapeHtml(text.split("\n")[0])}</span>
+        ${issue ? copyButton(key, `"${label}"`) : `<span class="ai-space"></span>`}
         <span class="chevron">${svg(ICONS.chevron, 14)}</span>
       </summary>
       <div class="detail">${parts.join("")}</div>
@@ -268,10 +405,10 @@ const summary = rows => {
 };
 
 // Switchable sections under the head: [{ name, count, fix, html() }]. `count` is shown after the name.
-function renderSegments(id, meta, segments) {
+function renderSegments(id, meta, segments, issues = []) {
   const root = panel(id);
   root.innerHTML = `
-    <header class="head"><h2>${TABS.find(t => t.id === id).label}</h2><span class="head-meta">${meta}</span></header>
+    ${headHtml(id, meta, issues)}
     <div class="segments">${segments.map(s => `<button class="segment">${s.name}${s.count === undefined ? "" : `<span class="segment-count ${s.fix ? "fix" : ""}">${s.count}</span>`}</button>`).join("")}</div>
     <div class="panel-body"></div>`;
   const buttons = root.querySelectorAll(".segment");
@@ -296,7 +433,7 @@ function pageChecks(data) {
   const { links, images, headings } = content;
   const robotsRules = meta.robotsTags.map(t => `${t.name}: ${t.content}`);
   if (data.page.xRobotsTag) robotsRules.push(`X-Robots-Tag: ${data.page.xRobotsTag}`);
-  const row = (key, label, value, link, about) => ({ label, value, link, about, result: audit[key] });
+  const row = (key, label, value, link, about) => ({ id: key, label, value, link, about, result: audit[key] });
 
   return {
     meta: [
@@ -341,7 +478,7 @@ function renderOverview(data, rows) {
   const eligible = data.google.eligible;
 
   panel("overview").innerHTML = `
-    <header class="head"><h2>Overview</h2><span class="head-meta" title="${escapeHtml(data.url)}">${escapeHtml(url.host + url.pathname)}</span></header>
+    ${headHtml("overview", `<span title="${escapeHtml(data.url)}">${escapeHtml(url.host + url.pathname)}</span>`, fixIssues(rows))}
     <div class="hero">
       <h1>${fixes ? plural(fixes, "thing") : "Nothing"}<em>to fix.</em></h1>
       <div class="verdict">
@@ -357,7 +494,9 @@ function renderOverview(data, rows) {
   const body = root.querySelector(".panel-body");
   const show = key => {
     root.querySelectorAll(".fact").forEach(b => b.setAttribute("aria-pressed", b.dataset.group === key));
-    body.innerHTML = groups[key].length ? renderRows(groups[key]) : empty(GROUP_EMPTY[key]);
+    const bar = key === "fix" ? fixBar(fixIssues(groups.fix), `All ${plural(fixes, "issue")} to fix on this page`)
+      : key === "note" ? fixBar(noteIssues(groups.note), "Suggestions from the notes", "note") : "";
+    body.innerHTML = groups[key].length ? bar + renderRows(groups[key]) : empty(GROUP_EMPTY[key]);
     body.scrollTop = 0;
   };
   root.querySelector(".facts").addEventListener("click", e => {
@@ -397,98 +536,112 @@ function renderMeta(data, rows) {
   const { meta } = data;
   const url = encodeURIComponent(currentUrl);
   const button = (href, text) => `<a class="button" href="${href}" target="_blank">${text}${svg(ICONS.external, 14)}</a>`;
+  const only = id => rows.filter(r => r.id === id);
   renderSegments("meta", summary(rows), [
-    { name: "Checks", count: countFixes(rows) || undefined, fix: true, html: () => searchPreview(data) + `<div class="rows">${renderRows(rows)}</div>` },
-    { name: "Open Graph", count: Object.keys(meta.og).length, html: () => tagList(meta.og) },
+    { name: "Checks", count: countFixes(rows) || undefined, fix: true, html: () => sectionBar(rows, "Meta checks") + searchPreview(data) + `<div class="rows">${renderRows(rows)}</div>` },
+    { name: "Open Graph", count: Object.keys(meta.og).length, html: () => sectionBar(only("opengraph"), "Open Graph") + tagList(meta.og) },
     { name: "Twitter", count: Object.keys(meta.twitter).length, html: () => tagList(meta.twitter) },
-    { name: "JSON-LD", count: meta.jsonld.length, html: () => meta.jsonld.length
+    { name: "JSON-LD", count: meta.jsonld.length, html: () => sectionBar(only("jsonld"), "Structured data") + (meta.jsonld.length
       ? `<div class="actions">${button(`https://search.google.com/test/rich-results?url=${url}`, "Test rich results")}${button(`https://validator.schema.org/#url=${url}`, "Validate schema")}</div>` +
         meta.jsonld.map(j => `<pre>${escapeHtml(JSON.stringify(j, null, 2))}</pre>`).join("")
-      : empty("No JSON-LD on this page.") }
-  ]);
+      : empty("No JSON-LD on this page.")) }
+  ], fixIssues(rows));
 }
 
-function renderHeadings(data) {
+function renderHeadings(data, rows) {
   const { headings, headingElements } = data.content;
   const list = items => items.length
     ? `<div class="outline">${items.map(h => `<div class="${h.tag.toLowerCase()}" style="padding-left:calc(var(--pad) + ${(Number(h.tag[1]) - 1) * 20}px)"><span class="tag">${h.tag}</span><span>${escapeHtml(h.text) || `<span class="missing">Empty</span>`}</span></div>`).join("")}</div>`
     : empty("No headings here.");
+  const bar = () => sectionBar(rows, "Main heading");
   renderSegments("headings", plural(headingElements.length, "heading"), [
-    { name: "Outline", count: headingElements.length, html: () => list(headingElements) },
+    { name: "Outline", count: headingElements.length, html: () => bar() + list(headingElements) },
     ...Object.keys(headings).filter(tag => headings[tag]).map(tag =>
-      ({ name: tag, count: headings[tag], html: () => list(headingElements.filter(h => h.tag === tag)) }))
-  ]);
+      ({ name: tag, count: headings[tag], html: () => (tag === "H1" ? bar() : "") + list(headingElements.filter(h => h.tag === tag)) }))
+  ], fixIssues(rows));
 }
 
-function renderLinks(data) {
+// A list row from the page, with a copy button when one prompt can fix it.
+const itemRow = (media, title, url, issues, what) => `
+  <div class="item">
+    ${media}
+    <div class="item-main">
+      <div class="item-title">${title}</div>
+      <div class="item-url">${url}</div>
+    </div>
+    ${issues.length ? copyButton(promptKey(issues, what), what.toLowerCase()) : ""}
+  </div>`;
+
+function renderLinks(data, rows) {
   const { links } = data.content;
   const host = new URL(data.url).hostname;
   const isInternal = l => { try { return new URL(l.href).hostname === host; } catch { return false; } };
+  const noText = l => l.text === "";
+  const shortText = l => l.text.length > 0 && l.text.length < 3;
+  const linkIssues = l => noText(l) ? [linkTextIssue([l])] : (shortText(l) ? [shortLinkIssue([l])] : []);
   const list = items => items.length
-    ? items.map(l => `
-        <div class="item"><div>
-          <div class="item-title">${escapeHtml(l.text) || `<span class="missing">No link text</span>`}${l.rel ? `<span class="tag">${escapeHtml(l.rel)}</span>` : ""}</div>
-          <div class="item-url">${pageLink(l.href)}</div>
-        </div></div>`).join("")
+    ? items.map(l => itemRow("",
+        `${escapeHtml(l.text) || `<span class="missing">No link text</span>`}${l.rel ? `<span class="tag">${escapeHtml(l.rel)}</span>` : ""}`,
+        pageLink(l.href), linkIssues(l), noText(l) ? "This link's missing text" : "This link's short text")).join("")
     : empty("No links here.");
-  const segment = (name, test, fix) => {
+  const segment = (name, test, fix, bar = () => "") => {
     const items = links.fullList.filter(test);
-    return { name, count: items.length, fix: fix && items.length > 0, html: () => list(items) };
+    return { name, count: items.length, fix: fix && items.length > 0, html: () => bar(items) + list(items) };
   };
   renderSegments("links", plural(links.fullList.length, "link"), [
-    segment("All", () => true),
-    segment("Internal", isInternal),
+    segment("All", () => true, false, () => fixBar(fixIssues(rows), "Links")),
+    segment("Internal", isInternal, false, () => fixBar(fixIssues(rows.filter(r => r.id === "internalLinks")), "Internal links")),
     segment("External", l => !isInternal(l)),
     segment("Nofollow", l => l.rel.toLowerCase().includes("nofollow")),
-    segment("No text", l => l.text === "", true),
-    segment("Short text", l => l.text.length > 0 && l.text.length < 3, true)
-  ]);
+    segment("No text", noText, true, items => items.length ? fixBar([linkTextIssue(items)], "Links without text") : ""),
+    segment("Short text", shortText, true, items => items.length ? fixBar([shortLinkIssue(items)], "Links with very short text") : "")
+  ], fixIssues(rows));
 }
 
-function renderImages(data) {
+function renderImages(data, rows) {
   const { images } = data.content;
   const noSrcset = new Set(images.listWithoutSrcset);
   const bySrc = new Map();
   [...images.listWithAlt, ...images.listWithoutAlt.map(src => ({ src, alt: "" }))].forEach(i => { if (!bySrc.has(i.src)) bySrc.set(i.src, i); });
   const all = [...bySrc.values()];
+  const srcsetFails = !audit.srcset.ok;
+  const imageIssues = i => [...(i.alt ? [] : [altIssue([i.src])]), ...(noSrcset.has(i.src) ? [srcsetIssue([i.src])] : [])];
   const list = items => items.length
-    ? items.map(i => `
-        <div class="item">
-          ${/^(https?:|data:image\/)/i.test(i.src) ? `<img src="${escapeHtml(i.src)}" alt="" loading="lazy">` : `<span class="thumb"></span>`}
-          <div>
-            <div class="item-title">${escapeHtml(i.alt) || `<span class="missing">No alt text</span>`}${noSrcset.has(i.src) ? `<span class="tag">no srcset</span>` : ""}</div>
-            <div class="item-url">${pageLink(i.src.length > 300 ? i.src.slice(0, 80) + "…" : i.src)}</div>
-          </div>
-        </div>`).join("")
+    ? items.map(i => itemRow(
+        /^(https?:|data:image\/)/i.test(i.src) ? `<img src="${escapeHtml(i.src)}" alt="" loading="lazy">` : `<span class="thumb"></span>`,
+        `${escapeHtml(i.alt) || `<span class="missing">No alt text</span>`}${noSrcset.has(i.src) ? `<span class="tag">no srcset</span>` : ""}`,
+        pageLink(i.src.length > 300 ? i.src.slice(0, 80) + "…" : i.src), imageIssues(i), "This image")).join("")
     : empty("No images here.");
-  const segment = (name, test, fix) => {
+  const segment = (name, test, fix, bar = () => "") => {
     const items = all.filter(test);
-    return { name, count: items.length, fix: fix && items.length > 0, html: () => list(items) };
+    return { name, count: items.length, fix: fix && items.length > 0, html: () => bar(items) + list(items) };
   };
   renderSegments("images", plural(all.length, "image"), [
-    segment("All", () => true),
-    segment("No alt text", i => !i.alt, true),
+    segment("All", () => true, false, () => sectionBar(rows, "Images")),
+    segment("No alt text", i => !i.alt, true, items => items.length ? fixBar([altIssue(items.map(i => i.src))], "Images without alt text") : ""),
     segment("With alt text", i => i.alt),
-    segment("No srcset", i => noSrcset.has(i.src))
-  ]);
+    segment("No srcset", i => noSrcset.has(i.src), srcsetFails,
+      items => items.length ? fixBar([srcsetIssue(items.map(i => i.src))], "Images without srcset", srcsetFails ? "fix" : "note") : "")
+  ], fixIssues(rows));
 }
 
 function renderIndexing(data) {
   const { google, files } = data;
   const readable = files.robots.status === 200 && !looksLikeHtml(files.robots);
+  const robotsRows = [...google.eligibility, ...google.wellKnown].filter(r => r.id === "crawl" || r.id === "robotsFile");
   renderSegments("indexing", summary(google.wellKnown), [
-    { name: "Well-known paths", count: countFixes(google.wellKnown) || undefined, fix: true, html: () => renderRows(google.wellKnown) },
-    { name: "robots.txt", html: () => readable ? `<pre>${escapeHtml(files.robots.text.slice(0, 20000))}</pre>` : empty("No readable robots.txt.") }
-  ]);
+    { name: "Well-known paths", count: countFixes(google.wellKnown) || undefined, fix: true, html: () => sectionBar(google.wellKnown, "Well-known paths") + renderRows(google.wellKnown) },
+    { name: "robots.txt", html: () => sectionBar(robotsRows, "robots.txt") + (readable ? `<pre>${escapeHtml(files.robots.text.slice(0, 20000))}</pre>` : empty("No readable robots.txt.")) }
+  ], fixIssues(google.wellKnown));
 }
 
 function renderAi(data) {
   const { eligibility, controls, agents } = data.google;
   // The first eligibility row sums up the others, so it is not counted.
-  const segment = (name, rows, counted = rows) => ({ name, count: countFixes(counted) || undefined, fix: true, html: () => renderRows(rows) });
+  const segment = (name, rows, counted = rows) => ({ name, count: countFixes(counted) || undefined, fix: true, html: () => sectionBar(counted, name) + renderRows(rows) });
   renderSegments("ai", summary([...eligibility.slice(1), ...agents]), [
     segment("Google AI features", eligibility, eligibility.slice(1)), segment("Usage controls", controls), segment("AI agents", agents)
-  ]);
+  ], fixIssues([...eligibility.slice(1), ...agents]));
 }
 
 function renderTools() {
@@ -521,6 +674,7 @@ function renderAbout() {
 }
 
 function renderAll(data) {
+  pageData = data;
   const checks = pageChecks(data);
   const { eligibility, agents, controls, wellKnown } = data.google;
 
@@ -528,9 +682,9 @@ function renderAll(data) {
   const all = [...eligibility.slice(1), ...checks.meta, ...checks.headings, ...checks.words, ...checks.links, ...checks.images, ...wellKnown, ...agents, ...controls];
   renderOverview(data, all);
   renderMeta(data, checks.meta);
-  renderHeadings(data);
-  renderLinks(data);
-  renderImages(data);
+  renderHeadings(data, checks.headings);
+  renderLinks(data, checks.links);
+  renderImages(data, checks.images);
   renderIndexing(data);
   renderAi(data);
   renderTools();

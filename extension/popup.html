@@ -29,8 +29,29 @@
     <section id="ai" class="panel"></section>
     <section id="tools" class="panel"></section>
     <section id="about" class="panel"></section>
+    <div class="sheet" id="sheet" hidden>
+      <div class="sheet-scrim" data-close></div>
+      <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+        <header class="sheet-head">
+          <div>
+            <span class="eyebrow">AI fix prompt</span>
+            <h3 id="sheet-title"></h3>
+          </div>
+          <button type="button" class="sheet-close" data-close aria-label="Close">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </header>
+        <textarea id="sheet-text" class="sheet-text" spellcheck="false" aria-label="Prompt text, which you can edit before copying"></textarea>
+        <footer class="sheet-foot">
+          <p>Paste it into an AI agent that can edit this site's code, such as Claude Code. You can edit the text first.</p>
+          <button type="button" class="btn primary" id="sheet-copy"></button>
+        </footer>
+      </div>
+    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </main>
   <script src="google-criteria.js"></script>
+  <script src="prompts.js"></script>
   <script src="popup.js"></script>
 </body>
 
