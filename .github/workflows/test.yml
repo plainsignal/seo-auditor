@@ -1,0 +1,38 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Unit tests and the Chrome audit of the fixture site
+        run: node --test
+
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run this repository's action on the fixture site
+        id: audit
+        uses: ./
+        with:
+          path: test/fixtures/site
+          site-url: https://example.com
+          scan: full
+          fail-on: never
+      - name: Check its outputs
+        run: |
+          test "${{ steps.audit.outputs.pages }}" = 2
+          test "${{ steps.audit.outputs.fixes }}" -gt 0
+          test -s "${{ steps.audit.outputs.report }}"
