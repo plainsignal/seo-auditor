@@ -421,5 +421,5 @@ function evaluateGoogleCriteria(data) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { googlebotHeaderRules, parseRobotsTxt, robotsVerdict, evaluateRobotsFile, combineRobotsRules, parseSitemap, evaluateSitemaps, evaluateStructuredData, evaluateHreflang, evaluateGoogleCriteria, stripHash };
+  module.exports = { DOCS, pass, warn, info, looksLikeHtml, googlebotHeaderRules, parseRobotsTxt, robotsVerdict, evaluateRobotsFile, combineRobotsRules, parseSitemap, evaluateSitemaps, evaluateStructuredData, evaluateHreflang, evaluateGoogleCriteria, stripHash };
 }
