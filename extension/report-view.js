@@ -112,7 +112,7 @@ const catDots = p => `<span class="catdots" title="${R.categories.map(c => `${c.
 // After a scan, the report opens in the scan's tab with ?finished.
 const finished = !ZIP && new URLSearchParams(location.search).has("finished");
 function finishedNote() {
-  const secs = Math.round(R.seconds), took = secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)} min ${secs % 60} s`;
+  const secs = Math.round(R.seconds), took = secs < 1 ? "under a second" : secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)} min ${secs % 60} s`;
   return `<span class="done-note"><i class="dot"></i><b>Scan finished:</b> ${plural(total, "page")} in ${took}. Kept in the extension until your next scan.</span>`;
 }
 const zipBtn = ZIP ? "" : `<button type="button" class="btn" data-zip title="This report, a report for every page and the CSV files, to keep or share">${svg(I.download, 14)}<span>Download ZIP</span></button>`;
