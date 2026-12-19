@@ -5,17 +5,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Browser, findChrome } = require("./chrome.js");
 const site = require("./site.js");
-const { completeAudit, pageChecks, overviewChecks } = require("../extension/page-checks.js");
-const { issueForRow, promptText } = require("../extension/prompts.js");
+const { completeAudit } = require("../extension/page-checks.js");
+const { auditEntry, SITE_CHECK_IDS, SKIPPED_CHECK_IDS } = require("../extension/site-audit.js");
 
 const CONTENT_JS = fs.readFileSync(path.join(__dirname, "../extension/content.js"), "utf8");
 
-// Checks of site files: the same answer on every page, so they are reported once.
-const SITE_CHECKS = ["robotsFile", "sitemap", "ucp", "assetLinks", "llms", "llmsFull"];
-// Choices, not problems, and one of them can only be checked in Search Console.
-const SKIPPED = ["googleExtended", "googleOther", "trainingSignal", "searchConsole"];
-
-const statusOf = result => !result.ok ? "fix" : (result.info ? "note" : "pass");
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function evaluate(tab, expression) {
@@ -74,29 +68,11 @@ async function scrape(browser, url, options) {
   }
 }
 
-const rowOut = row => ({
-  id: row.id, label: row.label, value: String(row.value ?? ""), status: statusOf(row.result),
-  reason: row.result.reason || "", link: row.link
-});
-
-// The prompt an AI coding agent gets for the page's fixes, with the file it comes from.
-function pagePrompt(data, rows, source) {
-  const issues = rows.filter(r => !r.result.ok).map(r => issueForRow(data, r)).filter(Boolean);
-  if (!issues.length) return "";
-  return `${promptText(issues, data.url)}\n\nThe page is ${source} in this repository. If that file is generated, change its source instead.`;
-}
-
-function sitePrompt(data, rows) {
-  const issues = rows.filter(r => !r.result.ok).map(r => issueForRow(data, r)).filter(Boolean);
-  return issues.length ? promptText(issues, data.url) : "";
-}
-
 // options: { root, source, siteUrl, pages, cleanUrls, allowExternal, ignore, chromePath, concurrency, timeout, onPage }.
 // root is the site's folder; pages are paths relative to it. source(file) names a page in the prompts,
 // such as its path in the repository.
 async function auditPages(options) {
   const base = site.siteBase(options.siteUrl);
-  const ignore = new Set(options.ignore || []);
   const source = options.source || (file => site.toPosix(path.join(options.root, file)));
   const shared = {
     root: options.root, base, allowExternal: !!options.allowExternal, timeout: options.timeout || 20000,
@@ -113,15 +89,9 @@ async function auditPages(options) {
         let result;
         try {
           const data = await withDeadline(scrape(browser, url, shared), shared.timeout * 3, url);
-          const rows = overviewChecks(data, pageChecks(data, data.audit))
-            .filter(r => !SKIPPED.includes(r.id) && !ignore.has(r.id));
-          const pageRows = rows.filter(r => !SITE_CHECKS.includes(r.id));
-          const siteRows = rows.filter(r => SITE_CHECKS.includes(r.id));
-          if (!siteChecks) siteChecks = { rows: siteRows.map(rowOut), prompt: sitePrompt(data, siteRows) };
-          result = {
-            file: job.file, url, eligible: data.google.eligible, title: data.meta.title,
-            rows: pageRows.map(rowOut), prompt: pagePrompt(data, pageRows, source(job.file))
-          };
+          const entry = auditEntry(data, { ignore: options.ignore, source: source(job.file) });
+          if (!siteChecks) siteChecks = entry.site;
+          result = { file: job.file, ...entry.page, url };
         } catch (error) {
           result = { file: job.file, url, error: error.message, rows: [], prompt: "" };
         }
@@ -136,4 +106,4 @@ async function auditPages(options) {
   return { siteUrl: base, pages, site: siteChecks || { rows: [], prompt: "" } };
 }
 
-module.exports = { auditPages, SITE_CHECKS, SKIPPED };
+module.exports = { auditPages, SITE_CHECKS: SITE_CHECK_IDS, SKIPPED: SKIPPED_CHECK_IDS };

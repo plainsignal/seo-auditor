@@ -21,6 +21,7 @@ SEO Auditor is a powerful Chrome Extension that performs instant, full on-page S
 - ✅ Color-coded audit scores, helpful suggestions, official documentation links
 - ✅ Overview that lists what to fix first, with a search result preview
 - ✅ AI fix prompts: copy a ready-made prompt for one check, one section or a whole tab, naming the exact images, links and elements to fix, and paste it into an AI coding agent
+- ✅ Whole site: audits every page in the sitemap, in its own tab, and builds a site report with the top bottlenecks, a report for each page and one CSV file per category for AI agents. Download it all as a ZIP
 - ✅ GitHub Action: audits your site's HTML files on every pull request or push, with the same checks
 - ✅ Light and dark mode
 - ✅ Fully client-side, no servers, no tracking, no data collection
@@ -50,17 +51,27 @@ SEO Auditor is a powerful Chrome Extension that performs instant, full on-page S
 │ │ └── plainsignal.png
 │ ├── manifest.json
 │ ├── page-checks.js      # The page checks, shared by the popup and the GitHub Action
+│ ├── page.html / page-view.js     # One page of the site report
 │ ├── popup.css
 │ ├── popup.html
 │ ├── popup.js
 │ ├── prompts.js          # Fix prompts for AI agents, built from the audit
-│ └── rings.svg
+│ ├── report.html / report-view.js # The site report: overview, bottlenecks, categories, pages, CSV files
+│ ├── report.css          # The site report's look, also used in its ZIP
+│ ├── report-store.js     # Keeps the last site scan in IndexedDB
+│ ├── rings.svg
+│ ├── scan.html / scan.js # The whole-site scan, in its own tab
+│ ├── site-audit.js       # One audited page as a report entry, shared with the GitHub Action
+│ ├── site-report.js      # Report data, CSV files and the ZIP's files
+│ ├── site-scan.js        # Sitemap reading and the scan queue
+│ └── zip.js              # A small ZIP writer (CompressionStream)
 ├── test
 │ ├── action-chrome.test.js
 │ ├── action.test.js
 │ ├── fixtures/site       # A small site for the action's tests
 │ ├── google-criteria.test.js
-│ └── prompts.test.js
+│ ├── prompts.test.js
+│ └── site-scan.test.js   # Sitemap reading, report data, CSV files and the ZIP
 ├── LICENSE
 ├── README.md
 ```
@@ -68,6 +79,29 @@ SEO Auditor is a powerful Chrome Extension that performs instant, full on-page S
 - All extension source files are stored inside the `/extension` folder.
 - `seo-auditor-extension.zip` is the ready-to-upload package for Chrome Web Store submission.
 - `Makefile` includes optional helper tasks for packaging.
+
+---
+
+## 🌐 Whole site
+
+Open the extension on any page of your site and go to **Whole site**.
+
+1. Check the sitemap. It is filled in from robots.txt, or `/sitemap.xml`.
+2. Pick the pages: all of them, the section of the page you are on (such as `/blog/`), or a sample of the first 100.
+3. Pick how to read them:
+   - **As served** fetches the HTML your server sends and audits it without running JavaScript. It is fast, and it is what Googlebot reads first. Control sizes cannot be measured without layout, so that check is skipped.
+   - **As rendered** opens each page in a minimized window, as the popup audits the page you are on. Use it for sites built in the browser.
+4. Click **Audit**. The scan runs in its own tab, so you can close the popup. You can pause it, or stop it and get a report of the pages audited so far.
+
+When it ends, the report opens in that tab:
+
+- **Overview**: pages audited, pages to fix, issues to fix, and the top bottlenecks: the checks that fail on the most pages.
+- **Categories** and **checks**: how to fix each one and every page it affects.
+- **All pages**, worst first, each with its own report and fix prompt. Previous and next (or the ← → keys) walk through them.
+- **CSV files for AI agents**: one file per category with only the issues to fix, plus notes, all issues, pages and site files. Each row names the page, the check, what was found, what to change and the exact elements. **Fix with AI** gives a prompt for the whole site, a category, a check or a page.
+- **Download ZIP**: the same report as files, to keep or share: `index.html`, `pages/`, `csv/`.
+
+The last report stays in the extension until the next scan. Open it from the popup's **Last scan** line. Up to 10,000 pages are audited per scan.
 
 ---
 

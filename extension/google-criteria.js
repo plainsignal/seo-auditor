@@ -388,8 +388,12 @@ function evaluateGoogleCriteria(data) {
       result: count(agent.unnamedButtons, "button(s) have no text or accessible name.") },
     { id: "fakeButtons", label: "Real buttons and links", value: `${agent.fakeButtons} clickable div/span`, link: DOCS.agents,
       result: count(agent.fakeButtons, "clickable div or span element(s) lack a role and tabindex. Use <button> or <a>. Only inline onclick handlers are detected.") },
-    { id: "tinyControls", label: "Control size", value: `${agent.tinyControls} too small`, link: DOCS.agents,
-      result: count(agent.tinyControls, "visible control(s) are 8px or smaller. Agents may skip them.") }
+    // A whole-site scan of the HTML as served has no layout to measure (measured: false).
+    agent.measured === false
+      ? { id: "tinyControls", label: "Control size", value: "Not measured", link: DOCS.agents,
+          result: info("Sizes need the page as rendered. Scan with As rendered, or audit the page in the popup.") }
+      : { id: "tinyControls", label: "Control size", value: `${agent.tinyControls} too small`, link: DOCS.agents,
+          result: count(agent.tinyControls, "visible control(s) are 8px or smaller. Agents may skip them.") }
   ];
 
   // --- Well-known paths ---
