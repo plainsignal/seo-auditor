@@ -158,6 +158,7 @@ function reportHtml({ title, root, data, dataName, script, body = "" }) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${htmlText(title)}</title>
+  <link rel="icon" href="${root}assets/icons/icon48.png">
   <link rel="stylesheet" href="${root}assets/report.css">
 </head>
 <body>

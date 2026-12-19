@@ -350,7 +350,7 @@ async function downloadZip(button) {
   const label = button.querySelector("span");
   try {
     label.textContent = "Preparing…";
-    const names = ["report.css", "report-view.js", "page-view.js", "fonts/instrument-sans.woff2", "fonts/jetbrains-mono.woff2", "icons/plainsignal.png"];
+    const names = ["report.css", "report-view.js", "page-view.js", "fonts/instrument-sans.woff2", "fonts/jetbrains-mono.woff2", "icons/plainsignal.png", "icons/icon48.png"];
     const assetFiles = {};
     for (const name of names) {
       const bytes = new Uint8Array(await (await fetch(name)).arrayBuffer());
