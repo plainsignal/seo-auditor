@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Whole site scan · SEO Auditor</title>
+  <link rel="icon" href="icons/icon48.png">
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <aside class="side">
+    <div class="brand">
+      <span class="mark"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="square" aria-hidden="true"><path d="M4 13l5 5L20 7"/></svg></span>
+      SEO Auditor
+    </div>
+    <div class="site-card">
+      <span class="eyebrow">Site report</span>
+      <span class="host" id="host"></span>
+      <div class="when" id="when"></div>
+    </div>
+    <nav class="nav" aria-label="Report">
+      <a href="#" aria-current="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"/></svg><span>Scan</span><span class="count num" id="nav-pct">0%</span></a>
+      <a class="off" aria-disabled="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v4h-7zM14 11h7v10h-7zM3 14h7v7H3z"/></svg><span>Overview</span></a>
+      <a class="off" aria-disabled="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg><span>All pages</span></a>
+      <div class="group eyebrow">The report opens here when the scan ends</div>
+    </nav>
+    <a class="credit" href="https://plainsignal.com/?utm_source=seo_auditor_chrome_extension&utm_medium=chrome_extension&utm_campaign=site_report" target="_blank" rel="noopener"><span>Developed by</span><img src="icons/plainsignal.png" alt="">PlainSignal</a>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <div><div class="crumbs">Whole site scan</div><h1 id="title">Reading the sitemap</h1><p class="sub" id="sub"></p></div>
+      <div class="actions"><button type="button" class="btn" id="pause" disabled>Pause</button><button type="button" class="btn" id="stop" disabled>Stop and see results</button></div>
+    </header>
+
+    <section class="progress">
+      <div class="kpis">
+        <div class="kpi"><span class="eyebrow">Pages audited</span><span class="value num" id="k-done">0</span><p class="detail" id="k-of">&nbsp;</p></div>
+        <div class="kpi"><span class="eyebrow">Pages to fix</span><span class="value num fix" id="k-pages">0</span><p class="detail">So far</p></div>
+        <div class="kpi"><span class="eyebrow">Issues to fix</span><span class="value num fix" id="k-issues">0</span><p class="detail">So far</p></div>
+        <div class="kpi"><span class="eyebrow">Time left</span><span class="value num" id="k-left">…</span><p class="detail" id="k-rate">&nbsp;</p></div>
+      </div>
+      <div class="bigbar" id="bar"><i></i></div>
+      <div class="status-line" id="status"><i class="pulse"></i><span id="status-text">Reading the sitemap</span><span class="keep">Keep this tab open. You can use other tabs meanwhile.</span></div>
+    </section>
+
+    <div class="grid scan fit">
+      <section class="card bottlenecks">
+        <div class="card-head"><h2>Top bottlenecks so far</h2><span class="hint">Checks that fail on the most pages</span></div>
+        <ol id="top"><li class="empty-note">They appear as pages are audited.</li></ol>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Latest pages</h2><span class="hint" id="workers"></span></div>
+        <ul class="log" id="log"></ul>
+      </section>
+    </div>
+  </main>
+
+  <script src="google-criteria.js"></script>
+  <script src="prompts.js"></script>
+  <script src="page-checks.js"></script>
+  <script src="content.js"></script>
+  <script src="site-audit.js"></script>
+  <script src="site-scan.js"></script>
+  <script src="report-store.js"></script>
+  <script src="scan.js"></script>
+</body>
+</html>

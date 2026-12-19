@@ -14,54 +14,56 @@ function describeAll(elements) {
   return elements.slice(0, 25).map(describeElement);
 }
 
-function scrapePage() {
+// doc and pageUrl let the site scan audit HTML fetched without opening it (DOMParser).
+// Such a document has no layout, so rendered is false: sizes cannot be measured.
+function scrapePage(doc = document, pageUrl = location.href, rendered = true) {
   const meta = {};
 
   // Title & Description
-  meta.title = document.title || "";
-  const description = document.querySelector('meta[name="description"]');
+  meta.title = doc.title || "";
+  const description = doc.querySelector('meta[name="description"]');
   meta.description = description ? description.content : "";
 
   // Canonical
-  const canonicals = Array.from(document.querySelectorAll('link[rel="canonical"]'));
+  const canonicals = Array.from(doc.querySelectorAll('link[rel="canonical"]'));
   const canonical = canonicals[0];
   meta.canonical = canonical ? canonical.href : "";
   meta.canonicalRaw = canonical ? canonical.getAttribute("href") || "" : "";
   meta.canonicalCount = new Set(canonicals.map(c => c.href)).size;
-  meta.canonicalInHead = canonicals.every(c => document.head.contains(c));
+  meta.canonicalInHead = canonicals.every(c => doc.head.contains(c));
   meta.canonicalList = [...new Set(canonicals.map(c => c.getAttribute("href") || ""))];
 
   // Favicon
-  const favicon = document.querySelector('link[rel="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"]');
+  const favicon = doc.querySelector('link[rel="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"]');
   meta.favicon = favicon ? favicon.href : "";
 
   // Robots meta
-  meta.robotsTags = Array.from(document.querySelectorAll('meta[name="robots" i], meta[name="googlebot" i]'))
+  meta.robotsTags = Array.from(doc.querySelectorAll('meta[name="robots" i], meta[name="googlebot" i]'))
     .map(tag => ({ name: tag.name, content: tag.content }));
 
   // Viewport & charset
-  const viewport = document.querySelector('meta[name="viewport"]');
+  const viewport = doc.querySelector('meta[name="viewport"]');
   meta.viewport = viewport ? viewport.content : "";
 
-  const charset = document.querySelector('meta[charset]');
+  const charset = doc.querySelector('meta[charset]');
   meta.charset = charset ? charset.getAttribute('charset') : "";
 
   // Open Graph
   meta.og = {};
-  document.querySelectorAll('meta[property^="og:"]').forEach(tag => {
+  doc.querySelectorAll('meta[property^="og:"]').forEach(tag => {
     meta.og[tag.getAttribute('property')] = tag.content;
   });
 
   // Twitter Cards
   meta.twitter = {};
-  document.querySelectorAll('meta[name^="twitter:"]').forEach(tag => {
+  doc.querySelectorAll('meta[name^="twitter:"]').forEach(tag => {
     meta.twitter[tag.getAttribute('name')] = tag.content;
   });
 
   // JSON-LD
   meta.jsonld = [];
   meta.jsonldErrors = 0;
-  document.querySelectorAll('script[type="application/ld+json"]').forEach(script => {
+  doc.querySelectorAll('script[type="application/ld+json"]').forEach(script => {
     try {
       meta.jsonld.push(JSON.parse(script.textContent));
     } catch (e) {
@@ -69,12 +71,12 @@ function scrapePage() {
     }
   });
 
-  meta.microdataTypes = [...new Set(Array.from(document.querySelectorAll('[itemtype*="schema.org/"]'))
+  meta.microdataTypes = [...new Set(Array.from(doc.querySelectorAll('[itemtype*="schema.org/"]'))
     .map(el => el.getAttribute("itemtype").trim().split("/").pop()))];
 
   // Hreflang
   meta.hreflang = [];
-  document.querySelectorAll('link[rel="alternate"][hreflang]').forEach(link => {
+  doc.querySelectorAll('link[rel="alternate"][hreflang]').forEach(link => {
     meta.hreflang.push({
       lang: link.getAttribute('hreflang'),
       href: link.href,
@@ -86,7 +88,7 @@ function scrapePage() {
   const headings = { H1: 0, H2: 0, H3: 0, H4: 0, H5: 0, H6: 0 };
   const headingContents = { H1: [], H2: [], H3: [], H4: [], H5: [], H6: [] };
   const headingElements = []; // NEW: Store all heading elements in order
-  document.querySelectorAll("h1,h2,h3,h4,h5,h6").forEach(h => {
+  doc.querySelectorAll("h1,h2,h3,h4,h5,h6").forEach(h => {
     const tagName = h.tagName; // e.g., 'H1'
     headings[tagName]++; //
     headingContents[tagName].push(h.textContent.trim()); //
@@ -97,7 +99,7 @@ function scrapePage() {
   });
 
   // Images extraction (fully compatible)
-  const imageNodes = Array.from(document.querySelectorAll("img"));
+  const imageNodes = Array.from(doc.querySelectorAll("img"));
   const imagesWithAltList = imageNodes.filter(img => img.hasAttribute("alt") && img.getAttribute("alt").trim() !== "")
     .map(img => ({ src: img.src || "(no src)", alt: img.getAttribute("alt") }));
   const imagesWithSrcset = imageNodes.filter(img => img.hasAttribute("srcset")).length;
@@ -121,10 +123,10 @@ function scrapePage() {
   };
 
   // Links extraction (fully expanded)
-  const links = Array.from(document.querySelectorAll("a[href]"));
+  const links = Array.from(doc.querySelectorAll("a[href]"));
   const fullLinks = [];
   let internal = 0, external = 0, nofollow = 0, blank = 0, emptyText = 0, shortText = 0;
-  const currentHost = location.hostname;
+  const currentHost = new URL(pageUrl).hostname;
 
   links.forEach(a => {
     try {
@@ -153,10 +155,12 @@ function scrapePage() {
   const uniqueHrefs = [...new Set(fullLinks.map(l => l.href))];
 
   // Accessibility extraction
-  const lang = document.documentElement.lang || "";
+  const lang = doc.documentElement.lang || "";
 
   // Word count extraction
-  const mainContent = document.querySelector('main') || document.body;
+  const mainContent = doc.querySelector('main') || doc.body || doc.documentElement;
+  // Without layout, innerText is textContent, which would count script and style text too.
+  if (!rendered) mainContent.querySelectorAll("script, style, noscript, template").forEach(el => el.remove());
   let text = mainContent.innerText || '';
   text = text.replace(/\s+/g, ' ').trim();
   const wordCount = text.length > 0 ? text.split(' ').length : 0;
@@ -166,21 +170,22 @@ function scrapePage() {
   const size = el => el.getBoundingClientRect();
   const hasName = el => !!((el.textContent || "").trim() || el.getAttribute("aria-label") || el.getAttribute("aria-labelledby") ||
     el.title || el.value || el.alt || el.querySelector('img[alt]:not([alt=""]), svg title, [aria-label]'));
-  const visible = el => size(el).width > 0 && size(el).height > 0;
-  const fields = Array.from(document.querySelectorAll("input, select, textarea"))
+  // Without layout, only what is hidden in the HTML itself counts as hidden.
+  const visible = el => rendered ? size(el).width > 0 && size(el).height > 0 : !el.closest("[hidden], [aria-hidden='true']");
+  const fields = Array.from(doc.querySelectorAll("input, select, textarea"))
     .filter(el => !["hidden", "submit", "button", "reset", "image"].includes(el.type) && visible(el));
-  const buttons = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"], input[type="image"]'))
+  const buttons = Array.from(doc.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"], input[type="image"]'))
     .filter(visible);
-  const nosnippet = Array.from(document.querySelectorAll("[data-nosnippet]"));
+  const nosnippet = Array.from(doc.querySelectorAll("[data-nosnippet]"));
   const nosnippetValid = nosnippet.filter(el => ["SPAN", "DIV", "SECTION"].includes(el.tagName));
-  const uncrawlable = Array.from(document.querySelectorAll('a[href^="javascript:" i], a[onclick]:not([href]), a[routerlink]:not([href])'));
+  const uncrawlable = Array.from(doc.querySelectorAll('a[href^="javascript:" i], a[onclick]:not([href]), a[routerlink]:not([href])'));
   const unlabelled = fields.filter(el => !(el.labels && el.labels.length) && !el.getAttribute("aria-label") &&
     !el.getAttribute("aria-labelledby") && !el.title);
   // A submit input without a value still gets a default name from the browser.
   const unnamed = buttons.filter(el => el.type !== "submit" || el.tagName !== "INPUT").filter(el => !hasName(el));
-  const fake = Array.from(document.querySelectorAll("div[onclick]:not([role][tabindex]), span[onclick]:not([role][tabindex])"));
+  const fake = Array.from(doc.querySelectorAll("div[onclick]:not([role][tabindex]), span[onclick]:not([role][tabindex])"));
   // 1px boxes are text hidden for screen readers, not real controls.
-  const tiny = [...buttons, ...fields].filter(el => {
+  const tiny = !rendered ? [] : [...buttons, ...fields].filter(el => {
     const { width, height } = size(el);
     return Math.min(width, height) > 1 && Math.min(width, height) <= 8;
   });
@@ -195,6 +200,7 @@ function scrapePage() {
     unnamedButtons: unnamed.length,
     fakeButtons: fake.length,
     tinyControls: tiny.length,
+    measured: rendered,
     // Short descriptions of the elements, so a fix prompt can point at them.
     elements: {
       nosnippetInvalid: describeAll(nosnippetOther),
@@ -207,7 +213,7 @@ function scrapePage() {
   };
 
   return {
-    url: location.href,
+    url: pageUrl,
     agent: agent,
     meta: meta,
     wordCount: wordCount,

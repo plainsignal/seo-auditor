@@ -11,14 +11,18 @@ chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
     target: { tabId: tab.id },
     files: ['content.js']
   }, () => {
+    void chrome.runtime.lastError; // checked by the next call
     chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: () => scrapePage()
-    }, ([result]) => {
+    }, results => {
+      // Chrome gives no results, and sets lastError, on pages extensions cannot read.
+      const result = !chrome.runtime.lastError && results && results[0];
       if (!result || !result.result) {
         document.querySelectorAll(".panel").forEach(p => {
-          if (p.id !== "tools" && p.id !== "about") renderPanel(p.id, empty("This page can't be audited. Chrome doesn't let extensions read its own pages or the Web Store."));
+          if (p.id !== "tools" && p.id !== "about" && p.id !== "site") renderPanel(p.id, empty("This page can't be audited. Chrome doesn't let extensions read its own pages or the Web Store."));
         });
+        renderSite(null);
         renderTools();
         renderAbout();
         return;
@@ -88,13 +92,14 @@ const TABS = [
   { id: "images", label: "Images", icon: `<rect x="3" y="3" width="18" height="18"/><path d="M3 16l5-5 4 4 3-3 6 6"/>` },
   { id: "indexing", label: "Indexing", icon: `<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5"/>` },
   { id: "ai", label: "AI", icon: `<path d="M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z"/>` },
+  { id: "site", label: "Whole site", badge: "New", icon: `<path d="M12 3v5M5 16v-2a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2M12 8v8"/><rect x="9.5" y="3" width="5" height="5"/><rect x="2.5" y="16" width="5" height="5"/><rect x="9.5" y="16" width="5" height="5"/><rect x="16.5" y="16" width="5" height="5"/>` },
   { id: "tools", label: "Tools", icon: `<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4L15 12l-3-3z"/>` },
   { id: "about", label: "About", icon: `<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>` }
 ];
 
 const nav = document.getElementById("nav");
 nav.innerHTML = TABS.map(t =>
-  `<button class="nav-item" data-tab="${t.id}">${svg(t.icon)}<span>${t.label}</span><span class="count" hidden></span></button>`).join("");
+  `<button class="nav-item" data-tab="${t.id}">${svg(t.icon)}<span>${t.label}</span>${t.badge ? `<span class="nav-badge">${t.badge}</span>` : ""}<span class="count" hidden></span></button>`).join("");
 
 const panel = id => document.getElementById(id);
 const empty = text => `<p class="empty">${text}</p>`;
@@ -517,6 +522,106 @@ function renderAi(data) {
   ], fixIssues([...eligibility.slice(1), ...agents]));
 }
 
+//------------------------------------//
+// WHOLE SITE: starts a scan of every page in the sitemap, in its own tab (scan.html)
+//------------------------------------//
+
+function renderSite(data) {
+  let origin = "";
+  try { origin = new URL(data ? data.url : currentUrl).origin; } catch { /* not a web page */ }
+  if (!/^https?:/.test(origin)) origin = "";
+  const files = data ? data.sitemaps.files : [];
+  const first = files[0];
+  const sitemap = first ? first.url : (origin ? origin + "/sitemap.xml" : "");
+  const locs = [...new Set(files.filter(f => f.parsed && f.parsed.type !== "index").flatMap(f => f.parsed.locs))];
+  const complete = data && data.sitemaps.complete;
+  const count = locs.length ? `${locs.length.toLocaleString("en-US")}${complete ? "" : "+"}` : "";
+  const section = data ? sectionOf(data.url) : "";
+  const inSection = section ? locs.filter(u => { try { return new URL(u).pathname.startsWith(section); } catch { return false; } }).length : 0;
+  const hint = !data ? "" : first && first.parsed
+    ? (data.sitemaps.inRobots ? "Found in robots.txt" : "Found at the usual address")
+    : "No sitemap found here. Enter your sitemap's address.";
+  const hintClass = first && first.parsed ? "" : " missing";
+  const choice = (scope, label, detail, checked) =>
+    `<button type="button" role="radio" aria-checked="${checked}" data-scope="${scope}">${label}<span>${escapeHtml(detail)}</span></button>`;
+
+  renderPanel("site", `
+    <p class="ws-intro">Audit every page in the sitemap, not only this one. You get a site report with the biggest bottlenecks, a report for each page, and CSV files to give an AI agent.</p>
+    <div class="ws-row">
+      <label for="ws-sitemap">Sitemap</label>
+      <div>
+        <div class="ws-field"><input id="ws-sitemap" type="url" spellcheck="false" placeholder="https://example.com/sitemap.xml" value="${escapeHtml(sitemap)}"></div>
+        ${hint ? `<p class="ws-hint${hintClass}" id="ws-hint">${hint}</p>` : ""}
+      </div>
+    </div>
+    <div class="ws-row">
+      <span class="ws-label">Pages</span>
+      <div class="ws-choice" role="radiogroup" aria-label="Pages to audit">
+        ${choice("all", "All", count ? `${count} pages` : "every page", true)}
+        ${section && inSection && inSection < locs.length ? choice(`section:${section}`, "This section", `${section} · ${inSection.toLocaleString("en-US")}`, false) : ""}
+        ${choice("sample", "A sample", `first ${SCAN_SAMPLE}`, false)}
+      </div>
+    </div>
+    <div class="ws-row">
+      <span class="ws-label">Read pages</span>
+      <div class="ws-modes" role="radiogroup" aria-label="How to read pages">
+        <button type="button" role="radio" aria-checked="true" data-mode="served" data-rate="15">
+          <b>As served</b><span class="ws-time"></span>
+          <small>The HTML your server sends. Fast, and what Googlebot reads first.</small>
+        </button>
+        <button type="button" role="radio" aria-checked="false" data-mode="rendered" data-rate="3">
+          <b>As rendered</b><span class="ws-time"></span>
+          <small>Runs JavaScript in a minimized window, like this page's audit. For apps built in the browser.</small>
+        </button>
+      </div>
+    </div>
+    <div class="ws-start">
+      <button type="button" class="btn primary ws-go" id="ws-go">${svg(ICONS.arrow, 16)}<span id="ws-go-label">Audit the site</span></button>
+      <p>Opens in its own tab, so you can close this popup. The report opens there when the scan ends, and you can download it as a ZIP.</p>
+    </div>
+    <div class="ws-last" id="ws-last" hidden></div>`, origin ? `${new URL(origin).host}${count ? ` · ${count} pages in the sitemap` : ""}` : "");
+
+  const root = panel("site");
+  const pagesFor = scope => scope === "all" ? locs.length : scope === "sample" ? Math.min(SCAN_SAMPLE, locs.length || SCAN_SAMPLE) : inSection;
+  const picked = sel => root.querySelector(`${sel} [aria-checked="true"]`);
+  const edited = () => root.querySelector("#ws-sitemap").value.trim() !== sitemap;
+  const update = () => {
+    const pages = edited() ? 0 : pagesFor(picked(".ws-choice").dataset.scope);
+    root.querySelectorAll(".ws-modes button").forEach(b => {
+      const minutes = pages / Number(b.dataset.rate) / 60;
+      b.querySelector(".ws-time").textContent = !pages ? "" : minutes < 1 ? "under 1 min" : `about ${Math.round(minutes)} min`;
+    });
+    root.querySelector("#ws-go-label").textContent = pages ? `Audit ${pages.toLocaleString("en-US")} pages` : "Audit the site";
+  };
+  root.addEventListener("click", e => {
+    const option = e.target.closest("[role=radio]");
+    if (option) {
+      option.parentElement.querySelectorAll("[role=radio]").forEach(b => b.setAttribute("aria-checked", b === option));
+      update();
+    }
+    if (e.target.closest("#ws-go")) {
+      const input = root.querySelector("#ws-sitemap");
+      let url;
+      try { url = new URL(input.value.trim()); } catch { /* checked below */ }
+      if (!url || !/^https?:$/.test(url.protocol)) { input.focus(); return showToast("Enter the full address of your sitemap, starting with https://"); }
+      const query = new URLSearchParams({ sitemap: url.href, scope: picked(".ws-choice").dataset.scope, mode: picked(".ws-modes").dataset.mode });
+      chrome.tabs.create({ url: chrome.runtime.getURL(`scan.html?${query}`) });
+      window.close();
+    }
+  });
+  root.querySelector("#ws-sitemap").addEventListener("input", update);
+  update();
+
+  loadLastScanSummary().then(last => {
+    if (!last) return;
+    const box = root.querySelector("#ws-last");
+    const when = new Date(last.date).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+    box.innerHTML = `<span class="ws-last-label">Last scan</span><span class="ws-last-text">${escapeHtml(new URL(last.siteUrl).host)} · ${when} · ${last.pages.toLocaleString("en-US")} pages · <b>${last.pagesToFix.toLocaleString("en-US")} to fix</b></span><button type="button" class="btn small" id="ws-open">Open report</button>`;
+    box.hidden = false;
+    box.querySelector("#ws-open").addEventListener("click", () => { chrome.tabs.create({ url: chrome.runtime.getURL("report.html") }); window.close(); });
+  }).catch(() => { /* no scan yet */ });
+}
+
 function renderTools() {
   const url = encodeURIComponent(currentUrl);
   const tools = [
@@ -559,6 +664,7 @@ function renderAll(data) {
   renderImages(data, checks.images);
   renderIndexing(data);
   renderAi(data);
+  renderSite(data);
   renderTools();
   renderAbout();
 
