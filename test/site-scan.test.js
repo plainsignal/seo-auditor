@@ -106,7 +106,7 @@ test("category CSV files hold only the issues to fix, with the elements, and are
   assert.match(files["images.csv"], /pages\/blog-one\.html/);
   assert.equal(files["notes.csv"].trim().split("\n").length, 3);
   assert.equal(files["ai.csv"].trim().split("\n").length, 1);
-  assert.match(files["pages.csv"], /https:\/\/x\.com\/broken,,0,0,0,0,0,0,0,0,The page could not be fetched,pages\/broken\.html/);
+  assert.match(files["pages.csv"], /https:\/\/x\.com\/broken,,0,0,0,0,0,0,0,0,0,The page could not be fetched,pages\/broken\.html/);
   assert.match(files["site-files.csv"], /^check_id,check,severity,found,problem,fix,docs\nllms,llms,note,/);
 });
 

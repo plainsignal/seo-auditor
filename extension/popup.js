@@ -44,19 +44,18 @@ async function fetchFile(url) {
       text: await new Response(body).text(),
       contentType: res.headers.get("content-type") || "",
       xRobotsTag: res.headers.get("x-robots-tag") || "",
+      link: res.headers.get("link") || "",
       redirected: res.redirected,
       finalUrl: res.url
     };
   } catch {
-    return { status: 0, text: "", contentType: "", xRobotsTag: "", redirected: false, finalUrl: url };
+    return { status: 0, text: "", contentType: "", xRobotsTag: "", link: "", redirected: false, finalUrl: url };
   }
 }
 
 // The robots meta tags of the HTML as served, before JavaScript changes it.
 function servedRobotsTags(html) {
-  const served = new DOMParser().parseFromString(html, "text/html");
-  return Array.from(served.querySelectorAll('meta[name="robots" i], meta[name="googlebot" i]'))
-    .map(tag => ({ name: tag.getAttribute("name"), content: tag.getAttribute("content") || "" }));
+  return robotsMetaTags(new DOMParser().parseFromString(html, "text/html"));
 }
 
 // The checks themselves are in page-checks.js, which the GitHub Action shares.
@@ -90,6 +89,7 @@ const TABS = [
   { id: "headings", label: "Headings", icon: `<path d="M6 5v14M18 5v14M6 12h12"/>` },
   { id: "links", label: "Links", icon: `<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/>` },
   { id: "images", label: "Images", icon: `<rect x="3" y="3" width="18" height="18"/><path d="M3 16l5-5 4 4 3-3 6 6"/>` },
+  { id: "robots", label: "Robots", icon: `<rect x="4" y="8" width="16" height="12"/><path d="M12 4v4M9 13v2M15 13v2"/>` },
   { id: "indexing", label: "Indexing", icon: `<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5"/>` },
   { id: "ai", label: "AI", icon: `<path d="M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z"/>` },
   { id: "site", label: "Whole site", badge: "New", icon: `<path d="M12 3v5M5 16v-2a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2M12 8v8"/><rect x="9.5" y="3" width="5" height="5"/><rect x="2.5" y="16" width="5" height="5"/><rect x="9.5" y="16" width="5" height="5"/><rect x="16.5" y="16" width="5" height="5"/>` },
@@ -181,7 +181,8 @@ function promptKey(issues, title) {
   return key;
 }
 
-const issueOf = row => pageData ? issueForRow(pageData, row) : null;
+// Rows of crawlers other than Googlebot ("bingbot:crawl") show what was found, without a prompt.
+const issueOf = row => pageData && !row.id?.includes(":") ? issueForRow(pageData, row) : null;
 const issuesOf = rows => rows.map(issueOf).filter(Boolean);
 const fixIssues = rows => issuesOf(rows.filter(r => !r.result.ok));
 const noteIssues = rows => issuesOf(rows.filter(r => r.result.ok && r.result.info));
@@ -323,7 +324,8 @@ const summary = rows => {
   return plural(rows.length, "check") + (fixes ? ` · <span class="fix">${fixes} to fix</span>` : "");
 };
 
-// Switchable sections under the head: [{ name, count, fix, html() }]. `count` is shown after the name.
+// Switchable sections under the head: [{ name, count, fix, html(), after(body) }]. `count` is shown after the name.
+// Returns show(index), which also draws the shown section again.
 function renderSegments(id, meta, segments, issues = []) {
   const root = panel(id);
   root.innerHTML = `
@@ -336,9 +338,11 @@ function renderSegments(id, meta, segments, issues = []) {
     buttons.forEach((b, i) => b.setAttribute("aria-pressed", i === index));
     body.innerHTML = segments[index].html();
     body.scrollTop = 0;
+    segments[index].after?.(body);
   };
   buttons.forEach((b, i) => b.addEventListener("click", () => show(i)));
   show(0);
+  return show;
 }
 
 //------------------------------------//
@@ -504,13 +508,117 @@ function renderImages(data, rows) {
 }
 
 function renderIndexing(data) {
-  const { google, files } = data;
-  const readable = files.robots.status === 200 && !looksLikeHtml(files.robots);
-  const robotsRows = [...google.eligibility, ...google.wellKnown].filter(r => r.id === "crawl" || r.id === "robotsFile");
-  renderSegments("indexing", summary(google.wellKnown), [
-    { name: "Well-known paths", count: countFixes(google.wellKnown) || undefined, fix: true, html: () => sectionBar(google.wellKnown, "Well-known paths") + renderRows(google.wellKnown) },
-    { name: "robots.txt", html: () => sectionBar(robotsRows, "robots.txt") + (readable ? `<pre>${escapeHtml(files.robots.text.slice(0, 20000))}</pre>` : empty("No readable robots.txt.")) }
-  ], fixIssues(google.wellKnown));
+  const { wellKnown } = data.google;
+  renderPanel("indexing", sectionBar(wellKnown, "Well-known paths") + renderRows(wellKnown), summary(wellKnown), fixIssues(wellKnown));
+}
+
+//------------------------------------//
+// ROBOTS: what keeps each crawler out of this page, like a robots exclusion checker
+//------------------------------------//
+
+const ROBOTS_LINES = 1500;
+const STATE_NAMES = { allowed: "Allowed", warning: "Warning", blocked: "Blocked" };
+
+function robotsHeadline(result) {
+  const { crawler, verdict } = result;
+  const what = crawler.names.length ? "crawl and index" : "crawl";
+  if (verdict.state === "blocked") return { title: `${crawler.name} is kept out of this page`, text: verdict.reasons.join(" · ") };
+  if (verdict.state === "warning") return { title: `${crawler.name} can ${what} this page, with warnings`, text: verdict.reasons.join(" · ") };
+  return { title: `${crawler.name} can ${what} this page`,
+    text: crawler.names.length ? "Nothing in robots.txt, the robots meta tag or the X-Robots-Tag header keeps it out." : "robots.txt allows it. Only robots.txt is checked for this crawler." };
+}
+
+function renderRobots(data) {
+  const { robots, wellKnown } = data.google;
+  const results = CRAWLERS.map(c => c.id === "googlebot" ? robots : evaluateRobotsExclusion(data, c));
+  const rows = robots.rows;
+  let current = robots;
+  let shown = 0;
+
+  const select = () => `
+    <label class="rx-pick" title="The crawler to check this page for">${svg(TABS.find(t => t.id === "robots").icon, 16)}<select data-crawler-select aria-label="Crawler">${["search", "ai"].map(kind =>
+      `<optgroup label="${kind === "search" ? "Search engines" : "AI crawlers"}">${CRAWLERS.filter(c => c.kind === kind).map(c =>
+        `<option value="${c.id}" ${c.id === current.crawler.id ? "selected" : ""}>${c.name}</option>`).join("")}</optgroup>`).join("")}</select></label>`;
+  const stateIcon = state => svg(STATUS_ICONS[state === "allowed" ? "pass" : state === "warning" ? "note" : "fix"], 18);
+
+  const pageView = () => {
+    shown = 0;
+    const head = robotsHeadline(current);
+    const google = current === robots;
+    return `
+      <div class="rx-verdict ${current.verdict.state}">
+        <span class="rx-icon">${stateIcon(current.verdict.state)}</span>
+        <div class="rx-text"><b>${escapeHtml(head.title)}</b><span title="${escapeHtml(head.text)}">${escapeHtml(head.text)}</span></div>
+      </div>
+      ${google ? sectionBar(rows, "Robots exclusion") : `<p class="rx-note">For reference: only Googlebot's checks count as issues and get fix prompts.</p>`}
+      ${renderRows(current.rows)}`;
+  };
+
+  const crawlersView = () => {
+    shown = 1;
+    const robotsCell = r => { const row = r.rows.find(x => x.id.endsWith("crawl")); return `<span class="rx-cell ${statusOf(row.result)}" title="${escapeHtml(row.value)}">${row.result.ok ? "Allowed" : "Blocked"}</span>`; };
+    const rulesCell = r => {
+      if (!r.crawler.names.length) return `<span class="rx-cell muted">Not checked</span>`;
+      const noindex = r.rows.filter(x => /(metaRobots|xRobotsTag)$/.test(x.id) && !x.result.ok);
+      return `<span class="rx-cell ${noindex.length ? "fix" : "pass"}">${noindex.length ? "noindex" : "index"}</span>`;
+    };
+    const line = r => `
+      <tr data-crawler="${r.crawler.id}" tabindex="0" ${r === current ? `aria-current="true"` : ""}>
+        <td><b>${escapeHtml(r.crawler.name)}</b><small>${escapeHtml(r.crawler.engine || "AI crawler")}</small></td>
+        <td>${robotsCell(r)}</td><td>${rulesCell(r)}</td>
+        <td><span class="rx-state ${r.verdict.state}">${STATE_NAMES[r.verdict.state]}</span><small title="${escapeHtml(r.verdict.reasons.join(", "))}">${escapeHtml(r.verdict.reasons.join(", "))}</small></td>
+        <td class="rx-go">${svg(ICONS.chevron, 14)}</td>
+      </tr>`;
+    const group = (kind, label) => `<tr class="rx-group"><th colspan="5">${label}</th></tr>${results.filter(r => r.crawler.kind === kind).map(line).join("")}`;
+    return `
+      <table class="rx-table">
+        <thead><tr><th>Crawler</th><th>robots.txt</th><th>Meta &amp; header</th><th>Result</th><th></th></tr></thead>
+        <tbody>${group("search", "Search engines")}${group("ai", "AI crawlers")}</tbody>
+      </table>
+      <p class="rx-foot">Open a crawler to see each rule. Blocking AI crawlers is a choice: Google-Extended does not affect Google Search.</p>`;
+  };
+
+  const fileView = () => {
+    shown = 2;
+    const file = data.files.robots;
+    const fileRows = [...rows, ...wellKnown].filter(r => r.id === "crawl" || r.id === "robotsFile");
+    if (file.status !== 200 || looksLikeHtml(file)) return sectionBar(fileRows, "robots.txt") + empty(file.status >= 400 && file.status < 500
+      ? `No robots.txt (HTTP ${file.status}). Every crawler may crawl the whole site.` : "No readable robots.txt.");
+    const { rule } = current;
+    const lines = file.text.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/);
+    const match = rule.line
+      ? `<b>${escapeHtml(current.crawler.name)}</b>: line ${rule.line}, <code>${escapeHtml(rule.rule)}</code> in the <code>user-agent: ${escapeHtml(rule.group)}</code> group`
+      : `<b>${escapeHtml(current.crawler.name)}</b>: no rule matches this URL, so it is allowed`;
+    return `${sectionBar(fileRows, "robots.txt")}
+      <div class="rx-match ${rule.line ? (rule.allowed ? "pass" : "fix") : "pass"}">${match}</div>
+      <div class="rx-file">${lines.slice(0, ROBOTS_LINES).map((text, i) =>
+        `<div class="${i + 1 === rule.line ? `hit ${rule.allowed ? "allow" : "block"}` : ""}"><span>${i + 1}</span><code>${escapeHtml(text) || " "}</code></div>`).join("")}
+        ${lines.length > ROBOTS_LINES ? `<p class="rx-foot">…and ${(lines.length - ROBOTS_LINES).toLocaleString("en-US")} more lines.</p>` : ""}</div>`;
+  };
+
+  const blockedCount = results.filter(r => r.verdict.state === "blocked").length;
+  const show = renderSegments("robots", `<span class="${robots.verdict.state === "blocked" ? "fix" : ""}">Googlebot: ${STATE_NAMES[robots.verdict.state].toLowerCase()}</span>`, [
+    { name: "This page", count: countFixes(rows) || undefined, fix: true, html: pageView },
+    { name: "Crawlers", count: blockedCount ? `${blockedCount} blocked` : `${results.length}`, html: crawlersView },
+    { name: "robots.txt", html: fileView, after: body => body.querySelector(".rx-file .hit")?.scrollIntoView({ block: "center" }) }
+  ], fixIssues(rows));
+
+  // The crawler picker sits in the segment strip: it applies to This page and robots.txt.
+  const root = panel("robots");
+  root.querySelector(".segments").insertAdjacentHTML("beforeend", select());
+  const pick = id => {
+    current = results.find(r => r.crawler.id === id) || robots;
+    root.querySelector("[data-crawler-select]").value = current.crawler.id;
+  };
+  root.addEventListener("change", e => {
+    if (!e.target.matches("[data-crawler-select]")) return;
+    pick(e.target.value);
+    // From the Crawlers table, a pick opens that crawler's page.
+    show(shown === 1 ? 0 : shown);
+  });
+  const open = row => { pick(row.dataset.crawler); show(0); };
+  root.addEventListener("click", e => { const row = e.target.closest("tr[data-crawler]"); if (row) open(row); });
+  root.addEventListener("keydown", e => { const row = e.target.closest("tr[data-crawler]"); if (row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); open(row); } });
 }
 
 function renderAi(data) {
@@ -662,6 +770,7 @@ function renderAll(data) {
   renderHeadings(data, checks.headings);
   renderLinks(data, checks.links);
   renderImages(data, checks.images);
+  renderRobots(data);
   renderIndexing(data);
   renderAi(data);
   renderSite(data);
@@ -673,6 +782,7 @@ function renderAll(data) {
   setCount("headings", countFixes(checks.headings));
   setCount("links", countFixes(checks.links));
   setCount("images", countFixes(checks.images));
+  setCount("robots", countFixes(data.google.robots.rows));
   setCount("indexing", countFixes(wellKnown));
   setCount("ai", countFixes(eligibility.slice(1)) + countFixes(agents));
 }

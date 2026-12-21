@@ -14,6 +14,14 @@ function describeAll(elements) {
   return elements.slice(0, 25).map(describeElement);
 }
 
+// The robots meta tags: the generic one and those of the crawlers that the Robots tab knows.
+// Also used on the HTML as served (DOMParser), by the popup, the site scan and the GitHub Action.
+function robotsMetaTags(doc) {
+  return Array.from(doc.querySelectorAll("meta[name]"))
+    .filter(tag => /^(robots|googlebot|bingbot|applebot|duckduckbot|yandex)$/i.test(tag.getAttribute("name").trim()))
+    .map(tag => ({ name: tag.getAttribute("name").trim(), content: tag.getAttribute("content") || "" }));
+}
+
 // doc and pageUrl let the site scan audit HTML fetched without opening it (DOMParser).
 // Such a document has no layout, so rendered is false: sizes cannot be measured.
 function scrapePage(doc = document, pageUrl = location.href, rendered = true) {
@@ -38,8 +46,7 @@ function scrapePage(doc = document, pageUrl = location.href, rendered = true) {
   meta.favicon = favicon ? favicon.href : "";
 
   // Robots meta
-  meta.robotsTags = Array.from(doc.querySelectorAll('meta[name="robots" i], meta[name="googlebot" i]'))
-    .map(tag => ({ name: tag.name, content: tag.content }));
+  meta.robotsTags = robotsMetaTags(doc);
 
   // Viewport & charset
   const viewport = doc.querySelector('meta[name="viewport"]');

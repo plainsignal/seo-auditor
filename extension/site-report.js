@@ -9,7 +9,9 @@
 //------------------------------------------------------------------//
 
 const REPORT_CATEGORIES = [
-  { id: "indexing", label: "Indexing", about: "Can Google fetch, crawl and index the page", checks: ["status", "crawl", "index", "crawlLinks", "sitemapInclusion", "unusedRules"] },
+  // A page with an issue to fix here is not indexable. "index" is the same check in scans made before the Robots tab.
+  { id: "robots", label: "Robots", about: "Pages Google cannot crawl or index: an error status, robots.txt, or noindex in the robots meta tag or X-Robots-Tag", checks: ["status", "crawl", "metaRobots", "xRobotsTag", "index"] },
+  { id: "indexing", label: "Indexing", about: "Sitemap inclusion, crawlable links and robots rules Google no longer uses", checks: ["crawlLinks", "sitemapInclusion", "unusedRules"] },
   { id: "meta", label: "Meta tags", about: "Title, description, canonical and the other head tags", checks: ["title", "description", "canonical", "robots", "jsonld", "hreflang", "opengraph", "language", "viewport", "charset", "favicon"] },
   { id: "content", label: "Headings & text", about: "Main heading and the amount of text", checks: ["h1", "words"] },
   { id: "links", label: "Links", about: "Internal links and link text", checks: ["internalLinks", "emptyAnchors", "shortAnchors"] },
@@ -18,14 +20,16 @@ const REPORT_CATEGORIES = [
 ];
 
 const CSV_COLUMNS = [
-  ["url", "The page's address"], ["page_title", "Its <title>"], ["category", "indexing, meta, content, links, images or ai"],
+  ["url", "The page's address"], ["page_title", "Its <title>"], ["category", "robots, indexing, meta, content, links, images or ai"],
   ["check_id", "The check, such as canonical or images"], ["check", "The check's name"], ["severity", "fix; note only in notes.csv and all-issues.csv"],
   ["found", "What the audit found on the page"], ["problem", "Why it is an issue"], ["fix", "What to change"],
   ["elements", "The exact images, links or controls, separated by |"], ["docs", "Google's documentation"], ["page_report", "The page's report in the ZIP"]
 ];
 
+// An unknown check goes to Indexing, never to Robots, so it cannot flag a page as not indexable.
 function reportCategoryOf(id) {
-  return (REPORT_CATEGORIES.find(c => c.checks.includes(id)) || REPORT_CATEGORIES[0]).id;
+  const category = REPORT_CATEGORIES.find(c => c.checks.includes(id));
+  return category ? category.id : "indexing";
 }
 
 const fixTask = fix => fix ? fix.task.replace(/ in page \S+$/, "") : "";
