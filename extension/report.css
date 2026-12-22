@@ -231,8 +231,9 @@ pre.prompt { margin: 0; padding: 14px 18px; font: 12px/1.6 var(--mono); color: v
 .main > .grid.fit { display: grid; grid-template-rows: minmax(0, 1fr); }
 pre.prompt { max-height: 290px; overflow: auto; }
 
-.done-note { display: inline-flex; align-items: center; gap: 8px; }
-.done-note b { color: var(--ink); }
+.done-note { display: block; }
+.done-note .dot { display: inline-block; margin-right: 8px; vertical-align: 1px; }
+.done-note b { color: var(--ink); white-space: nowrap; }
 
 /* ---------- scan page ---------- */
 .nav a.off { color: var(--muted); opacity: .55; pointer-events: none; }
