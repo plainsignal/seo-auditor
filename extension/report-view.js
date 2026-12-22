@@ -138,7 +138,7 @@ function overview() {
     <section class="kpis">
       ${kpi("Pages audited", fmt(total - failed), failed ? `${plural(failed, "page")} could not be audited` : (R.scanMode === "rendered" ? "As rendered, with JavaScript" : "As served, from the sitemap"))}
       ${kpi("Pages to fix", fmt(pagesToFix), `${pctText(pagesToFix, total)} of pages have at least one issue`, pagesToFix ? "fix" : "pass")}
-      ${kpi("Not indexable", fmt(notIndexable), notIndexable ? `${pctText(notIndexable, total)} of pages: Google cannot crawl or index them` : "Google can crawl and index every page", notIndexable ? "fix" : "pass", notIndexable ? "#/cat/robots" : "")}
+      ${kpi("Not indexable", fmt(notIndexable), notIndexable ? `${pctText(notIndexable, total)} of pages, kept out of Google` : "Google can crawl and index every page", notIndexable ? "fix" : "pass", notIndexable ? "#/cat/robots" : "")}
       ${kpi("Issues to fix", fmt(fixTotal + siteFixes.length), `${bottlenecks.length} different checks${siteFixes.length ? `, ${siteFixes.length} site-wide` : ""}`, fixTotal ? "fix" : "pass")}
       ${kpi("Nothing to fix", fmt(nothingToFix), `${pctText(nothingToFix, total)} of pages${clean ? `, ${fmt(clean)} without notes either` : ""}`, "pass")}
     </section>
@@ -202,10 +202,10 @@ function categoryView(id) {
   const shown = affected.slice(state.page * PER, (state.page + 1) * PER);
   const inCat = p => p.issues.filter(i => R.checks[i[0]].cat === id && i[1]).map(i => R.checks[i[0]].label);
   return heading(c.label, c.about + ".", csvBtn(`${id}.csv`, c.csvRows) + (c.fixes ? promptBtn(`cat:${id}`) : ""), `<a href="#/">Overview</a> / Categories`) + `
-    <div class="grid fit" style="grid-template-columns:minmax(0,.8fr) minmax(0,1.5fr);align-items:stretch">
+    <div class="grid fit" style="grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);align-items:stretch">
       <section class="card bottlenecks" style="overflow:auto">
         <div class="card-head"><h2>Checks</h2><span class="hint">Pages to fix</span></div>
-        <ol>${checks.map(k => `<li><a href="#/check/${k.id}" style="grid-template-columns:minmax(0,1fr) 150px 16px"><span style="min-width:0"><span class="b-label">${esc(k.label)}</span><span class="b-task" style="display:block">${k.fix ? esc(k.task || k.how) : k.note ? `${plural(k.note, "note")}, nothing to fix` : "Passes on every page"}</span></span>${k.fix ? meter(k.fix, total) : k.note ? meter(k.note, total, true) : `<span class="ok cats"><span class="ok">✓ all pass</span></span>`}<span class="chev">${svg(I.chev)}</span></a></li>`).join("")}</ol>
+        <ol>${checks.map(k => `<li><a href="#/check/${k.id}" style="grid-template-columns:minmax(0,1fr) 120px 16px"><span style="min-width:0"><span class="b-label">${esc(k.label)}</span><span class="b-task" style="display:block">${k.fix ? esc(k.task || k.how) : k.note ? `${plural(k.note, "note")}, nothing to fix` : "Passes on every page"}</span></span>${k.fix ? meter(k.fix, total) : k.note ? meter(k.note, total, true) : `<span class="ok cats"><span class="ok">✓ all pass</span></span>`}<span class="chev">${svg(I.chev)}</span></a></li>`).join("")}</ol>
       </section>
       <section class="card" style="display:flex;flex-direction:column;min-height:0">
         <div class="card-head"><h2>Pages to fix</h2><span class="hint">${plural(affected.length, "page")}, worst first</span></div>
