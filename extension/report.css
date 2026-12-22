@@ -75,9 +75,12 @@ a.credit:hover { text-decoration: none; color: var(--ink); }
 .card-head .more { margin-left: auto; font-size: 13px; }
 
 /* KPI strip */
-.kpis { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--panel); border: 1px solid var(--line); margin-bottom: 18px; }
+.kpis { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; background: var(--panel); border: 1px solid var(--line); margin-bottom: 18px; }
 .kpi { padding: 16px 18px; border-right: 1px solid var(--line); }
 .kpi:last-child { border-right: 0; }
+a.kpi { color: inherit; text-decoration: none; }
+a.kpi:hover { background: var(--bg); }
+.flag { display: inline-block; text-decoration: none; margin-left: 8px; padding: 0 6px; background: var(--fix-bg); color: var(--fix); font: 600 10.5px/18px var(--mono); letter-spacing: .02em; text-transform: uppercase; vertical-align: 2px; white-space: nowrap; }
 .kpi .value { display: block; margin-top: 6px; font: 600 28px/1.1 var(--mono); color: var(--ink); letter-spacing: -.02em; }
 .kpi .value.fix { color: var(--fix); }
 .kpi .value.pass { color: var(--pass); }

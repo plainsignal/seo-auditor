@@ -15,6 +15,7 @@ SEO Auditor is a powerful Chrome Extension that performs instant, full on-page S
 - ✅ Image audits (alt attributes, srcset, missing tags)
 - ✅ Link audits (internal, external, nofollow, empty anchor text, short text)
 - ✅ Indexability checks (HTTP status, robots.txt rules as Googlebot reads them, robots meta, X-Robots-Tag, sitemap indexes and inclusion)
+- ✅ Robots exclusion checker: whether robots.txt, the robots meta tag, the X-Robots-Tag header, the canonical (HTML or Link header), nofollow or the HTTP status keeps a crawler out, for Googlebot, Bingbot, Applebot, DuckDuckBot, YandexBot and AI crawlers (GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, Google-Extended, CCBot), with the matching robots.txt line highlighted. The site report flags every page Google cannot crawl or index
 - ✅ Accessibility checks (lang attribute, headings, image alt)
 - ✅ Word count and character count
 - ✅ Technical SEO signals (structured data, charset, viewport, Open Graph completeness)
@@ -71,6 +72,7 @@ SEO Auditor is a powerful Chrome Extension that performs instant, full on-page S
 │ ├── fixtures/site       # A small site for the action's tests
 │ ├── google-criteria.test.js
 │ ├── prompts.test.js
+│ ├── robots-exclusion.test.js # The Robots tab and what the site report flags
 │ └── site-scan.test.js   # Sitemap reading, report data, CSV files and the ZIP
 ├── LICENSE
 ├── README.md

@@ -143,10 +143,15 @@ function pageChecks(data, audit) {
   };
 }
 
+// The Robots tab's rows that say whether Google can index the page. They replace the eligibility
+// rows that sum them up. Its other rows (canonical, nofollow, other search engines) are notes for the tab only.
+const ROBOTS_INDEX_IDS = ["status", "crawl", "metaRobots", "xRobotsTag"];
+const ROBOTS_SHARED_IDS = ["status", "crawl", "index"];
+
 // Every check of the Overview tab. The first eligibility row sums up the others, so it is left out.
 function overviewChecks(data, checks) {
-  const { eligibility, agents, controls, wellKnown } = data.google;
-  return [...eligibility.slice(1), ...checks.meta, ...checks.headings, ...checks.words, ...checks.links, ...checks.images, ...wellKnown, ...agents, ...controls];
+  const { eligibility, agents, controls, wellKnown, robots } = data.google;
+  return [...robots.rows.filter(r => ROBOTS_INDEX_IDS.includes(r.id)), ...eligibility.slice(1).filter(r => !ROBOTS_SHARED_IDS.includes(r.id)), ...checks.meta, ...checks.headings, ...checks.words, ...checks.links, ...checks.images, ...wellKnown, ...agents, ...controls];
 }
 
 if (typeof module !== "undefined") {

@@ -28,6 +28,8 @@ const home = ZIP ? "../index.html" : "report.html";
 const assets = ZIP ? "../assets/" : "";
 const pageLink = slug => ZIP ? `${slug}.html` : `page.html?p=${encodeURIComponent(slug)}`;
 const fixes = P.rows.filter(r => r.status === "fix");
+// A Robots issue to fix means Google cannot crawl or index the page.
+const blockers = fixes.filter(r => r.cat === "robots");
 document.title = `${P.title || P.path} · Site report: ${P.host}`;
 document.body.innerHTML = `
   <aside class="side">
@@ -82,7 +84,7 @@ function render() {
   $("view").innerHTML = `
     <div class="pagebar"><a class="back" href="${home}#/pages">← All pages</a><span class="crumbs" style="margin:0"><a href="${home}#/">Overview</a> / <a href="${home}#/pages">Pages</a> / ${esc(P.path)}</span>
       <span class="pos">Page ${P.rank} of ${P.total.toLocaleString("en-US")}, worst first</span>${nav(P.prev, "‹ Previous")}${nav(P.next, "Next ›")}</div>
-    <header class="top"><div><h1>${esc(P.title || P.path)}</h1><p class="sub"><a href="${esc(P.url)}" target="_blank" rel="noopener">${esc(P.url)} ↗</a></p></div>
+    <header class="top"><div><h1>${esc(P.title || P.path)}${blockers.length ? `<a class="flag" href="#robots" title="${esc(blockers.map(r => `${r.label}: ${r.value}`).join("\n"))}">Not indexable</a>` : ""}</h1><p class="sub"><a href="${esc(P.url)}" target="_blank" rel="noopener">${esc(P.url)} ↗</a></p></div>
       <div class="actions">${fixes.length ? `<button type="button" class="btn primary" data-prompt>${svg(`<path d="M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z"/>`)}Fix ${fixes.length} with AI</button>` : P.error ? "" : `<span class="btn" style="color:var(--pass)">✓ Nothing to fix</span>`}</div></header>
     ${body}`;
 }

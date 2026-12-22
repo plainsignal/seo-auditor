@@ -57,6 +57,11 @@ const shortLinkIssue = links => ({
 const robotsHeader = (page, test) => criteria.googlebotHeaderRules(page.xRobotsTag).some(rule => test.test(rule))
   ? [`X-Robots-Tag: ${promptValue(page.xRobotsTag)}`] : [];
 
+// The robots and googlebot meta tags whose content matches, as HTML.
+const googleTags = (tags, test) => (tags || []).filter(t => ["robots", "googlebot"].includes((t.name || "").trim().toLowerCase()) && test.test(t.content || ""))
+  .map(t => `<meta name="${promptValue(t.name)}" content="${promptValue(t.content)}">`);
+const onlyIfWanted = "Only do this if the page should appear in Google Search.";
+
 const elementIssue = (task, elements, total, how, docs) => ({ task, items: elements || [], total, how, docs });
 
 //------------------------------------//
@@ -166,21 +171,42 @@ const ISSUE_BUILDERS = {
 
   index: ({ google, meta, page }) => {
     const { rules, rawRules } = google;
-    const sources = (tags, test) => tags.filter(t => test.test(t.content || "")).map(t => `<meta name="${promptValue(t.name)}" content="${promptValue(t.content)}">`);
     const header = robotsHeader(page, /noindex|none|unavailable_after/i);
-    if (rules.expired) return { task: "Remove or update the unavailable_after rule of {page}", items: [...sources(meta.robotsTags, /unavailable_after/i), ...header],
+    if (rules.expired) return { task: "Remove or update the unavailable_after rule of {page}", items: [...googleTags(meta.robotsTags, /unavailable_after/i), ...header],
       how: "Its date has passed, so Google drops the page from results." };
-    if (rules.noindex) return { task: "Remove noindex from {page}", items: [...sources(meta.robotsTags, /noindex|none/i), ...header],
-      how: "Check the robots and googlebot meta tags, and the X-Robots-Tag HTTP header, which is often set in server or CDN settings. Only do this if the page should appear in Google Search." };
-    if (rawRules.noindex) return { task: "Remove noindex from the HTML that the server sends for {page}", items: sources(page.rawRobotsTags || [], /noindex|none/i),
+    if (rules.noindex) return { task: "Remove noindex from {page}", items: [...googleTags(meta.robotsTags, /noindex|none/i), ...header],
+      how: `Check the robots and googlebot meta tags, and the X-Robots-Tag HTTP header, which is often set in server or CDN settings. ${onlyIfWanted}` };
+    if (rawRules.noindex) return { task: "Remove noindex from the HTML that the server sends for {page}", items: googleTags(page.rawRobotsTags, /noindex|none/i),
       how: "JavaScript removes it after loading, but Google may skip rendering a page that starts with noindex, and never see the change." };
     return null;
   },
 
+  // --- Robots exclusion, source by source ---
+
+  metaRobots: ({ meta, page }, row) => {
+    if (row.result.ok) return null;
+    const now = googleTags(meta.robotsTags, /noindex|none|unavailable_after/i);
+    if (now.length) return { task: "Remove noindex from the robots meta tags of {page}", items: now,
+      how: `Delete noindex, none or the past unavailable_after date from the robots and googlebot meta tags, or the code that adds them. Keep the other rules. ${onlyIfWanted}` };
+    return { task: "Remove noindex from the HTML that the server sends for {page}", items: googleTags(page.rawRobotsTags, /noindex|none/i),
+      how: "JavaScript removes it after loading, but Google may skip rendering a page that starts with noindex, and never see the change." };
+  },
+
+  xRobotsTag: ({ page }, row) => row.result.ok ? null : {
+    task: "Remove noindex from the X-Robots-Tag HTTP header of {page}", items: robotsHeader(page, /noindex|none|unavailable_after/i),
+    how: `The header is set outside the HTML: in the web server, CDN, hosting or framework settings, often by a rule for a whole folder or file type. Remove noindex, none or the past unavailable_after date for this URL. ${onlyIfWanted}`
+  },
+
+  // A note: page-wide nofollow is often a mistake, but it does not keep the page out of Search.
+  follow: ({ meta, page }, row) => row.value !== "No: nofollow" ? null : {
+    task: "Remove nofollow from the robots rules of {page}",
+    items: [...googleTags(meta.robotsTags, /nofollow|none/i), ...robotsHeader(page, /nofollow|none/i)],
+    how: "Page-wide nofollow stops Google from following any link on the page. Delete it from the robots meta tags and the X-Robots-Tag header. To keep one link from passing signals, put rel=\"nofollow\" on that link instead."
+  },
+
   snippet: ({ google, meta, page }) => !google.rules.nosnippet ? null : {
     task: "Remove nosnippet and max-snippet:0 from {page}",
-    items: [...meta.robotsTags.filter(t => /nosnippet|max-snippet/i.test(t.content || "")).map(t => `<meta name="${promptValue(t.name)}" content="${promptValue(t.content)}">`),
-      ...robotsHeader(page, /nosnippet|max-snippet/i)],
+    items: [...googleTags(meta.robotsTags, /nosnippet|max-snippet/i), ...robotsHeader(page, /nosnippet|max-snippet/i)],
     how: "They stop AI Overviews and AI Mode from using the page. To hide only some text, put data-nosnippet on a span, div or section instead."
   },
 

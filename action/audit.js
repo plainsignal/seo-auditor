@@ -56,11 +56,7 @@ async function scrape(browser, url, options) {
     await Promise.race([loaded, sleep(options.timeout)]);
     const data = await evaluate(tab, `${CONTENT_JS}\n;scrapePage()`);
     // The HTML as served is parsed by the same page, as the popup parses it with DOMParser.
-    const robotsTagsOf = html => evaluate(tab, `(() => {
-      const served = new DOMParser().parseFromString(${JSON.stringify(html)}, "text/html");
-      return Array.from(served.querySelectorAll('meta[name="robots" i], meta[name="googlebot" i]'))
-        .map(tag => ({ name: tag.getAttribute("name"), content: tag.getAttribute("content") || "" }));
-    })()`);
+    const robotsTagsOf = html => evaluate(tab, `robotsMetaTags(new DOMParser().parseFromString(${JSON.stringify(html)}, "text/html"))`);
     return await completeAudit(data, { fetchFile: options.fetchFile, robotsTagsOf, sitemaps: options.sitemaps });
   } finally {
     stops.forEach(stop => stop());

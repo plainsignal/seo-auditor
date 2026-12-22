@@ -20,6 +20,7 @@ const I = {
   sparkle: `<path d="M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z"/>`,
   chev: `<path d="M9 6l6 6-6 6"/>`,
   ext: `<path d="M7 17L17 7M9 7h8v8"/>`,
+  robots: `<rect x="4" y="8" width="16" height="12"/><path d="M12 4v4M9 13v2M15 13v2"/>`,
   indexing: `<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5"/>`,
   meta: `<path d="M4 5h16M4 12h16M4 19h10"/>`,
   content: `<path d="M6 5v14M18 5v14M6 12h12"/>`,
@@ -62,7 +63,8 @@ document.body.innerHTML = `
 const pages = R.pages.map(([path, title, slug, issues, error], rank) => {
   const fixes = issues.filter(i => i[1]), notes = issues.filter(i => !i[1]);
   const catFix = new Set(fixes.map(i => R.checks[i[0]].cat)), catNote = new Set(notes.map(i => R.checks[i[0]].cat));
-  return { path, title, slug, issues, error, rank: rank + 1, fixes: fixes.length, notes: notes.length, catFix, catNote };
+  // A page with a Robots issue to fix cannot be indexed by Google.
+  return { path, title, slug, issues, error, rank: rank + 1, fixes: fixes.length, notes: notes.length, catFix, catNote, blocked: catFix.has("robots") };
 });
 const total = pages.length;
 const checkById = Object.fromEntries(R.checks.map((c, i) => [c.id, { ...c, index: i }]));
@@ -73,6 +75,8 @@ for (const c of R.categories) {
   c.fixes = R.checks.filter(k => k.cat === c.id).reduce((n, k) => n + k.fix, 0);
 }
 const pagesToFix = pages.filter(p => p.fixes).length;
+const notIndexable = pages.filter(p => p.blocked).length;
+const blockedFlag = p => p.blocked ? `<span class="flag" title="${esc(p.issues.filter(i => i[1] && R.checks[i[0]].cat === "robots").map(i => `${R.checks[i[0]].label}: ${i[2]}`).join("\n"))}">Not indexable</span>` : "";
 const failed = pages.filter(p => p.error).length;
 const clean = pages.filter(p => !p.fixes && !p.notes && !p.error).length;
 const nothingToFix = pages.filter(p => !p.fixes && !p.error).length;
@@ -117,7 +121,10 @@ function finishedNote() {
 }
 const zipBtn = ZIP ? "" : `<button type="button" class="btn" data-zip title="This report, a report for every page and the CSV files, to keep or share">${svg(I.download, 14)}<span>Download ZIP</span></button>`;
 function overview() {
-  const kpi = (label, value, detail, cls = "") => `<div class="kpi"><span class="eyebrow">${label}</span><span class="value num ${cls}">${value}</span><p class="detail">${detail}</p></div>`;
+  const kpi = (label, value, detail, cls = "", href = "") => {
+    const inner = `<span class="eyebrow">${label}</span><span class="value num ${cls}">${value}</span><p class="detail">${detail}</p>`;
+    return href ? `<a class="kpi" href="${href}">${inner}</a>` : `<div class="kpi">${inner}</div>`;
+  };
   const rows = bottlenecks.slice(0, 8).map((c, i) => `<li><a href="#/check/${c.id}">
       <span class="rank">${String(i + 1).padStart(2, "0")}</span>
       <span style="min-width:0"><span class="b-label">${esc(c.label)}<span class="cat eyebrow">${esc(catById[c.cat].label)}</span></span><span class="b-task" style="display:block">${esc(c.task || c.how || "See the affected pages")}</span></span>
@@ -131,6 +138,7 @@ function overview() {
     <section class="kpis">
       ${kpi("Pages audited", fmt(total - failed), failed ? `${plural(failed, "page")} could not be audited` : (R.scanMode === "rendered" ? "As rendered, with JavaScript" : "As served, from the sitemap"))}
       ${kpi("Pages to fix", fmt(pagesToFix), `${pctText(pagesToFix, total)} of pages have at least one issue`, pagesToFix ? "fix" : "pass")}
+      ${kpi("Not indexable", fmt(notIndexable), notIndexable ? `${pctText(notIndexable, total)} of pages: Google cannot crawl or index them` : "Google can crawl and index every page", notIndexable ? "fix" : "pass", notIndexable ? "#/cat/robots" : "")}
       ${kpi("Issues to fix", fmt(fixTotal + siteFixes.length), `${bottlenecks.length} different checks${siteFixes.length ? `, ${siteFixes.length} site-wide` : ""}`, fixTotal ? "fix" : "pass")}
       ${kpi("Nothing to fix", fmt(nothingToFix), `${pctText(nothingToFix, total)} of pages${clean ? `, ${fmt(clean)} without notes either` : ""}`, "pass")}
     </section>
@@ -165,8 +173,8 @@ function pager(count) {
 
 function pagesView() {
   const q = state.q.toLowerCase();
-  const counts = { all: total, fix: pagesToFix, ok: nothingToFix, failed };
-  const list = pages.filter(p => (state.filter === "all" || (state.filter === "fix" ? p.fixes : state.filter === "failed" ? p.error : !p.fixes && !p.error))
+  const counts = { all: total, fix: pagesToFix, blocked: notIndexable, ok: nothingToFix, failed };
+  const list = pages.filter(p => (state.filter === "all" || (state.filter === "fix" ? p.fixes : state.filter === "blocked" ? p.blocked : state.filter === "failed" ? p.error : !p.fixes && !p.error))
     && (!state.cat || p.catFix.has(state.cat))
     && (!q || p.path.toLowerCase().includes(q) || p.title.toLowerCase().includes(q)));
   const shown = list.slice(state.page * PER, (state.page + 1) * PER);
@@ -175,13 +183,13 @@ function pagesView() {
     <section class="card fit">
       <div class="toolbar">
         <input class="search" type="search" placeholder="Search by URL or title" value="${esc(state.q)}" data-search>
-        <span class="seg">${seg("fix", "To fix")}${seg("ok", "Nothing to fix")}${failed ? seg("failed", "Not audited") : ""}${seg("all", "All")}</span>
+        <span class="seg">${seg("fix", "To fix")}${notIndexable ? seg("blocked", "Not indexable") : ""}${seg("ok", "Nothing to fix")}${failed ? seg("failed", "Not audited") : ""}${seg("all", "All")}</span>
         <select data-cat aria-label="Category"><option value="">Any category</option>${R.categories.map(c => `<option value="${c.id}" ${state.cat === c.id ? "selected" : ""}>${c.label}</option>`).join("")}</select>
         <span class="legend" style="margin-left:auto"><span><i style="background:var(--fix-bar)"></i>To fix</span><span><i style="background:var(--note)"></i>Note</span></span>
       </div>
       <div class="scroll"><table>
         <thead><tr><th style="width:56px">#</th><th>Page</th><th title="${R.categories.map(c => c.label).join(", ")}">Categories</th><th class="n">To fix</th><th class="n">Notes</th><th style="width:40px"></th></tr></thead>
-        <tbody>${shown.map(p => `<tr class="row" data-href="${pageHref(p)}"><td class="num" style="color:var(--muted)">${p.rank}</td><td><a class="t" href="${pageHref(p)}">${esc(p.title || p.path)}</a><span class="p">${esc(p.path)}</span>${p.error ? `<span class="why" style="color:var(--fix)">${esc(p.error)}</span>` : ""}</td><td>${catDots(p)}</td><td class="n ${p.fixes ? "fix" : "zero"}">${p.fixes}</td><td class="n ${p.notes ? "" : "zero"}">${p.notes}</td><td class="chev">${svg(I.chev)}</td></tr>`).join("") || `<tr><td colspan="6" style="padding:24px;color:var(--muted)">No page matches.</td></tr>`}</tbody>
+        <tbody>${shown.map(p => `<tr class="row" data-href="${pageHref(p)}"><td class="num" style="color:var(--muted)">${p.rank}</td><td><a class="t" href="${pageHref(p)}">${esc(p.title || p.path)}</a>${blockedFlag(p)}<span class="p">${esc(p.path)}</span>${p.error ? `<span class="why" style="color:var(--fix)">${esc(p.error)}</span>` : ""}</td><td>${catDots(p)}</td><td class="n ${p.fixes ? "fix" : "zero"}">${p.fixes}</td><td class="n ${p.notes ? "" : "zero"}">${p.notes}</td><td class="chev">${svg(I.chev)}</td></tr>`).join("") || `<tr><td colspan="6" style="padding:24px;color:var(--muted)">No page matches.</td></tr>`}</tbody>
       </table></div>
       ${pager(list.length)}
     </section>`;
@@ -201,7 +209,7 @@ function categoryView(id) {
       </section>
       <section class="card" style="display:flex;flex-direction:column;min-height:0">
         <div class="card-head"><h2>Pages to fix</h2><span class="hint">${plural(affected.length, "page")}, worst first</span></div>
-        <div class="scroll" style="flex:1;min-height:0;overflow:auto"><table style="table-layout:fixed"><colgroup><col style="width:58%"><col><col style="width:44px"></colgroup><tbody>${shown.map(p => `<tr class="row" data-href="${pageHref(p)}#${id}"><td><a class="t" href="${pageHref(p)}#${id}">${esc(p.title || p.path)}</a><span class="p">${esc(p.path)}</span></td><td><span class="why">${esc(inCat(p).join(", "))}</span></td><td class="chev">${svg(I.chev)}</td></tr>`).join("") || `<tr><td style="padding:24px;color:var(--muted)">No page has a ${c.label.toLowerCase()} issue to fix.</td></tr>`}</tbody></table></div>
+        <div class="scroll" style="flex:1;min-height:0;overflow:auto"><table style="table-layout:fixed"><colgroup><col style="width:58%"><col><col style="width:44px"></colgroup><tbody>${shown.map(p => `<tr class="row" data-href="${pageHref(p)}#${id}"><td><a class="t" href="${pageHref(p)}#${id}">${esc(p.title || p.path)}</a>${blockedFlag(p)}<span class="p">${esc(p.path)}</span></td><td><span class="why">${esc(inCat(p).join(", "))}</span></td><td class="chev">${svg(I.chev)}</td></tr>`).join("") || `<tr><td style="padding:24px;color:var(--muted)">No page has a ${c.label.toLowerCase()} issue to fix.</td></tr>`}</tbody></table></div>
         ${affected.length > PER ? pager(affected.length) : ""}
       </section>
     </div>`;
@@ -240,7 +248,7 @@ function checksView() {
 }
 
 const COLUMNS = [
-  ["url", "The page's address"], ["page_title", "Its <title>"], ["category", "indexing, meta, content, links, images or ai"],
+  ["url", "The page's address"], ["page_title", "Its <title>"], ["category", "robots, indexing, meta, content, links, images or ai"],
   ["check_id", "The check, such as canonical or images"], ["check", "The check's name"], ["severity", "fix; note only in notes.csv and all-issues.csv"],
   ["found", "What the audit found on the page"], ["problem", "Why it is an issue"], ["fix", "What to change"],
   ["elements", "The exact images, links or controls, separated by |"], ["docs", "Google's documentation"], ["page_report", "The page's report in this folder"]

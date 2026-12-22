@@ -125,7 +125,7 @@ function diskFetcher(root, base) {
       if (status === 200 && /\.gz($|\?)/.test(url)) {
         try { text = zlib.gunzipSync(body).toString("utf8"); } catch { text = ""; }
       }
-      cache.set(url, { status, text, contentType, xRobotsTag: "", redirected: false, finalUrl: url });
+      cache.set(url, { status, text, contentType, xRobotsTag: "", link: "", redirected: false, finalUrl: url });
     }
     return { ...cache.get(url) };
   };

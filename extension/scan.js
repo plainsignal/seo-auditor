@@ -24,10 +24,10 @@ async function fetchFile(url) {
     if (gzip && res.ok) body = body.pipeThrough(new DecompressionStream("gzip"));
     return {
       status: res.status, text: await new Response(body).text(), contentType: res.headers.get("content-type") || "",
-      xRobotsTag: res.headers.get("x-robots-tag") || "", redirected: res.redirected, finalUrl: res.url
+      xRobotsTag: res.headers.get("x-robots-tag") || "", link: res.headers.get("link") || "", redirected: res.redirected, finalUrl: res.url
     };
   } catch {
-    return { status: 0, text: "", contentType: "", xRobotsTag: "", redirected: false, finalUrl: url };
+    return { status: 0, text: "", contentType: "", xRobotsTag: "", link: "", redirected: false, finalUrl: url };
   }
 }
 
@@ -41,9 +41,7 @@ const cachedFetch = url => {
 const sitemaps = new Map();
 
 function servedRobotsTags(html) {
-  const served = new DOMParser().parseFromString(html, "text/html");
-  return Array.from(served.querySelectorAll('meta[name="robots" i], meta[name="googlebot" i]'))
-    .map(tag => ({ name: tag.getAttribute("name"), content: tag.getAttribute("content") || "" }));
+  return robotsMetaTags(new DOMParser().parseFromString(html, "text/html"));
 }
 
 // ---------- as served ----------
